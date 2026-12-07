@@ -8,7 +8,7 @@ import { decryptLatest, fetchLatest } from '@/services/snapshots.js';
 import { dropStash, folderStashes, openStash, saveStash } from '@/services/stash.js';
 import { syncedVersion, versionContent } from '@/services/sync.js';
 import { ask } from '@/ui/ask.js';
-import { conflictResolver } from '@/ui/conflicts.js';
+import { conflictResolver, stashSides } from '@/ui/conflicts.js';
 import { emptyEnvFile, envFileExists, readEnvFile, writeEnvFile } from '@/ui/env-file.js';
 import { info, success, warn } from '@/ui/messages.js';
 import { writeLine } from '@/ui/output.js';
@@ -66,7 +66,7 @@ const pop = defineGitgoneCommand({
           return { applied: false };
         }
       } else {
-        result = (await mergeEnv(base, local, stashed, conflictResolver('Stash'))).content;
+        result = (await mergeEnv(base, local, stashed, conflictResolver(stashSides(entry)))).content;
       }
     }
 

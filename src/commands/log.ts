@@ -46,7 +46,7 @@ export const logCommand = defineGitgoneCommand({
     const changes = await versionChanges(versions, {
       history: (environment) => fetchHistory(projectId, environment),
       read: async (environment, snapshotId) =>
-        dotenv.parse(decryptSnapshot(await fetchVersion(snapshotId), await keyOf(environment), { projectId, environment })),
+        dotenv.parse(decryptSnapshot(await fetchVersion(snapshotId, 'memory'), await keyOf(environment), { projectId, environment })),
     });
     progress.stop();
 

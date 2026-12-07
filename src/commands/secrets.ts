@@ -7,9 +7,9 @@ import { decryptSnapshot } from '@/lib/crypto.js';
 import { rotateKey } from '@/flows/rotation.js';
 import { commentsOnly, countChanges, diffVariables } from '@/services/diff.js';
 import { mergeEnv, sameEnv, validateEnv } from '@/services/env-content.js';
-import { markSynced, syncedVersion, versionContent } from '@/services/sync.js';
+import { changesSince, markSynced, syncedVersion } from '@/services/sync.js';
 import { environmentKeyring, fetchEnvironmentKey, initializeEnvironmentKey } from '@/services/keyring.js';
-import { decryptLatest, fetchHistory, fetchLatest, fetchVersion, pushSnapshot } from '@/services/snapshots.js';
+import { decryptLatest, fetchHistory, fetchLatest, fetchVersion, inMemoryIfRequired, pushSnapshot } from '@/services/snapshots.js';
 import { readWithToken, tokenFromEnv } from '@/services/token-access.js';
 import { fetchProject } from '@/services/workspace.js';
 import { ask } from '@/ui/ask.js';
@@ -20,7 +20,7 @@ import { writeLine } from '@/ui/output.js';
 import { spinner } from '@/ui/spinner.js';
 import { table } from '@/ui/table.js';
 import { askToTrust } from '@/ui/trust.js';
-import { assertValidEnv, conflictResolver } from '@/ui/conflicts.js';
+import { assertValidEnv, conflictResolver, serverSides } from '@/ui/conflicts.js';
 import { linkedProject, resolveEnvironment, unlockVault } from '@/commands/shared.js';
 
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`;
@@ -34,14 +34,22 @@ async function mergeServerChanges(
 ) {
   const synced = syncedVersion(projectId, environment);
   if (synced === undefined || synced >= latest.version) return local;
-  const base = await versionContent(projectId, environment, synced, projectKey);
+  const { base, newer } = await changesSince(projectId, environment, synced, projectKey);
   if (base === null) {
     warn(`v${synced}, the version your .env started from, is no longer on the server: compare carefully before pushing.`);
     return local;
   }
   if (sameEnv(base, local)) return latest.content;
   info(`"${environment}" moved from v${synced} to v${latest.version} since your last sync: merging it into your .env.`);
-  return (await mergeEnv(base, local, latest.content, conflictResolver())).content;
+  return (await mergeEnv(base, local, latest.content, conflictResolver(serverSides(synced, newer)))).content;
+}
+
+function warnUnmerged(projectId: string, environment: string, latest: { version: number }) {
+  const synced = syncedVersion(projectId, environment);
+  if (synced === undefined || synced >= latest.version) return;
+  warn(
+    `"${environment}" is at v${latest.version}, pushed since your last sync (v${synced}). This project keeps secrets in memory only, so they cannot be merged into your .env: changes marked ~ or - below may undo someone else's.`,
+  );
 }
 
 export const pushCommand = defineGitgoneCommand({
@@ -67,9 +75,13 @@ export const pushCommand = defineGitgoneCommand({
     if (!environment.isNew) {
       progress.update('Comparing with the server...');
       existingKey = await fetchEnvironmentKey(projectId, environment.name, privateKey);
-      const latest = await fetchLatest(projectId, environment.name);
+      const { value: latest, memoryOnly } = await inMemoryIfRequired((mode) => fetchLatest(projectId, environment.name, mode));
       progress.stop();
-      if (latest) {
+      if (latest && memoryOnly) {
+        latestVersion = latest.version;
+        server = decryptLatest(latest, existingKey.projectKey, projectId, environment.name);
+        warnUnmerged(projectId, environment.name, latest);
+      } else if (latest) {
         latestVersion = latest.version;
         server = decryptLatest(latest, existingKey.projectKey, projectId, environment.name);
         const merged = await mergeServerChanges(projectId, environment.name, existingKey.projectKey, content, {
@@ -157,9 +169,9 @@ async function mergeLocalChanges(pulled: Pulled & { version: number; content: st
   const synced = syncedVersion(projectId, environment);
   if (synced === undefined || synced > version) return null;
   if (synced === version) return local;
-  const base = await versionContent(projectId, environment, synced, projectKey);
+  const { base, newer } = await changesSince(projectId, environment, synced, projectKey);
   if (base === null) return null;
-  return (await mergeEnv(base, local, content, conflictResolver())).content;
+  return (await mergeEnv(base, local, content, conflictResolver(serverSides(synced, newer)))).content;
 }
 
 export const pullCommand = defineGitgoneCommand({
@@ -332,7 +344,7 @@ export const rollbackCommand = defineGitgoneCommand({
         }),
     });
     const target = entries.find((entry) => entry.id === snapshotId)!;
-    const accepted = await ask.confirm({ message: `Restore v${target.version} of "${environment}" and overwrite your local .env?` });
+    const accepted = await ask.confirm({ message: `Restore v${target.version} of "${environment}" and update your local .env?` });
     if (!accepted) {
       warn('Rollback cancelled.');
       return { environment, restored: null };
@@ -341,8 +353,13 @@ export const rollbackCommand = defineGitgoneCommand({
     const privateKey = await unlockVault(ctx);
     const progress = spinner('Restoring...');
     const key = await fetchEnvironmentKey(projectId, environment, privateKey);
-    const content = decryptSnapshot(await fetchVersion(target.id), key.projectKey, { projectId, environment });
+    const { value: stored, memoryOnly } = await inMemoryIfRequired((mode) => fetchVersion(target.id, mode));
+    const content = decryptSnapshot(stored, key.projectKey, { projectId, environment });
     const snapshot = await pushSnapshot(projectId, environment, content, key, { rollbackOf: target.id });
+    if (memoryOnly) {
+      progress.succeed(`Restored v${target.version} of "${environment}" as v${snapshot.version}: this project keeps secrets in memory only, .env was not changed`);
+      return { environment, restored: target.version, version: snapshot.version };
+    }
     writeEnvFile(content);
     markSynced(projectId, environment, snapshot.version);
     progress.succeed(`Restored v${target.version} of "${environment}" as v${snapshot.version}, local .env updated`);

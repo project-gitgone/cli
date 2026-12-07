@@ -1,4 +1,4 @@
-import { api, isNotFound } from '@/api/client.js';
+import { api, ApiError, isNotFound } from '@/api/client.js';
 import type { HistoryEntry, StoredSnapshot } from '@/api/types.js';
 import { getConfig, setConfig } from '@/lib/config.js';
 import { decryptSnapshot, encryptSnapshot, type EncryptedSnapshot } from '@/lib/crypto.js';
@@ -38,7 +38,8 @@ export async function fetchLatest(projectId: string, environment: string, mode?:
   }
 }
 
-export const fetchVersion = (snapshotId: string) => api<StoredSnapshot>(`/api/secrets/version/${snapshotId}`);
+export const fetchVersion = (snapshotId: string, mode?: 'memory') =>
+  api<StoredSnapshot>(`/api/secrets/version/${snapshotId}${mode ? `?mode=${mode}` : ''}`);
 
 async function latestVersion(projectId: string, environment: string) {
   try {
@@ -75,4 +76,15 @@ export async function pushSnapshot(
 
   assertFreshVersion(projectId, environment, snapshot.version);
   return snapshot;
+}
+
+const isMemoryOnly = (error: unknown) => error instanceof ApiError && error.code === 'MEMORY_ONLY';
+
+export async function inMemoryIfRequired<T>(read: (mode?: 'memory') => Promise<T>) {
+  try {
+    return { value: await read(), memoryOnly: false };
+  } catch (error) {
+    if (!isMemoryOnly(error)) throw error;
+    return { value: await read('memory'), memoryOnly: true };
+  }
 }

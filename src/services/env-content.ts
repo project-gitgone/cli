@@ -74,7 +74,7 @@ export function validateEnv(content: string): EnvIssue[] {
   return issues;
 }
 
-export type Conflict = { names: string[]; ours: string[]; theirs: string[] };
+export type Conflict = { names: string[]; base: string[]; ours: string[]; theirs: string[] };
 export type Resolution = 'ours' | 'theirs';
 
 function lcsMatches(a: string[], b: string[]) {
@@ -137,7 +137,12 @@ async function mergeHunk(
     if (t === b || o === t) return o;
     if (o === b) return t;
     conflicts++;
-    const choice = await resolve({ names: [name], ours: o === undefined ? [] : [o], theirs: t === undefined ? [] : [t] });
+    const choice = await resolve({
+      names: [name],
+      base: b === undefined ? [] : [b],
+      ours: o === undefined ? [] : [o],
+      theirs: t === undefined ? [] : [t],
+    });
     return choice === 'ours' ? o : t;
   };
 
@@ -202,7 +207,12 @@ export async function mergeEnv(
       merged.push(...hunk.lines);
     } else {
       conflicts++;
-      const choice = await resolve({ names: [...new Set([...names(ourChunk), ...names(theirChunk)])], ours: ourChunk, theirs: theirChunk });
+      const choice = await resolve({
+        names: [...new Set([...names(ourChunk), ...names(theirChunk)])],
+        base: baseChunk,
+        ours: ourChunk,
+        theirs: theirChunk,
+      });
       merged.push(...(choice === 'ours' ? ourChunk : theirChunk));
     }
     previous = next;

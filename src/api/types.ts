@@ -67,7 +67,7 @@ export type HistoryEntry = {
   id: string;
   version: number;
   createdAt: string;
-  creator?: { fullName: string } | null;
+  creator?: { fullName: string; email?: string } | null;
 };
 
 export type StoredSnapshot = EncryptedSnapshot & { id: string; version: number };
