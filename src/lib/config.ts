@@ -2,8 +2,19 @@
 import Conf from 'conf';
 import fs from 'fs';
 import path from 'path';
-import type { KdfParams } from '@/lib/crypto.js';
+import type { EncryptedSnapshot, KdfParams } from '@/lib/crypto.js';
 
+
+export type StashEntry = {
+  id: string;
+  folder: string;
+  projectId: string;
+  environment: string;
+  baseVersion: number | null;
+  createdAt: string;
+  encryptedKey: string;
+  data: EncryptedSnapshot;
+};
 
 export type ConfigSchema = {
   serverUrl: string;
@@ -16,6 +27,8 @@ export type ConfigSchema = {
   cryptoVersion?: number;
   kdfParams?: KdfParams;
   seenVersions?: Record<string, number>;
+  syncedVersions?: Record<string, number>;
+  stashes?: StashEntry[];
   keychain?: boolean;
   knownKeys?: Record<string, { email: string; fingerprint: string }>;
 };

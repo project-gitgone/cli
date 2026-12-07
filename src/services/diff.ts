@@ -1,3 +1,5 @@
+import { sameEnv } from '@/services/env-content.js';
+
 export type Changes = { added: string[]; changed: string[]; removed: string[] };
 
 export function diffVariables(before: Record<string, string>, after: Record<string, string>): Changes {
@@ -10,3 +12,6 @@ export function diffVariables(before: Record<string, string>, after: Record<stri
 }
 
 export const countChanges = (changes: Changes) => changes.added.length + changes.changed.length + changes.removed.length;
+
+export const commentsOnly = (changes: Changes, before: string, after: string) =>
+  countChanges(changes) === 0 && !sameEnv(before, after);

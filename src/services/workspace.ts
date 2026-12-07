@@ -1,7 +1,7 @@
 import { api } from '@/api/client.js';
 import type { Member, Paginated, Project, Team, User } from '@/api/types.js';
 import { getServerUrl, setLocalConfig } from '@/lib/config.js';
-import { encryptProjectKeyForUser, generateProjectKey } from '@/lib/crypto.js';
+import { setupProjectKey } from '@/services/keyring.js';
 
 export const fetchProjects = async () => (await api<Project[] | null>('/api/projects')) ?? [];
 
@@ -12,10 +12,7 @@ export const updateProject = (projectId: string, changes: Partial<Pick<Project, 
 
 export async function createProject(teamId: string, name: string, publicKey?: string) {
   const project = await api<Project>(`/api/teams/${teamId}/projects`, { method: 'POST', body: { name } });
-  if (publicKey) {
-    const encryptedKey = encryptProjectKeyForUser(generateProjectKey(), publicKey);
-    await api(`/api/keys/${project.id}/setup`, { method: 'POST', body: { encryptedKey } });
-  }
+  if (publicKey) await setupProjectKey(project.id, publicKey);
   return project;
 }
 

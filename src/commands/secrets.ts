@@ -5,22 +5,44 @@ import type { CliContext } from '@/cli/context.js';
 import { UsageError } from '@/cli/errors.js';
 import { decryptSnapshot } from '@/lib/crypto.js';
 import { rotateKey } from '@/flows/rotation.js';
-import { countChanges, diffVariables } from '@/services/diff.js';
+import { commentsOnly, countChanges, diffVariables } from '@/services/diff.js';
+import { mergeEnv, sameEnv, validateEnv } from '@/services/env-content.js';
+import { markSynced, syncedVersion, versionContent } from '@/services/sync.js';
 import { environmentKeyring, fetchEnvironmentKey, initializeEnvironmentKey } from '@/services/keyring.js';
 import { decryptLatest, fetchHistory, fetchLatest, fetchVersion, pushSnapshot } from '@/services/snapshots.js';
 import { readWithToken, tokenFromEnv } from '@/services/token-access.js';
 import { fetchProject } from '@/services/workspace.js';
 import { ask } from '@/ui/ask.js';
 import { changeLines } from '@/ui/changes.js';
-import { envFileExists, readEnvFile, writeEnvFile } from '@/ui/env-file.js';
+import { emptyEnvFile, envFileExists, readEnvFile, writeEnvFile } from '@/ui/env-file.js';
 import { info, note, success, warn } from '@/ui/messages.js';
 import { writeLine } from '@/ui/output.js';
 import { spinner } from '@/ui/spinner.js';
 import { table } from '@/ui/table.js';
 import { askToTrust } from '@/ui/trust.js';
+import { assertValidEnv, conflictResolver } from '@/ui/conflicts.js';
 import { linkedProject, resolveEnvironment, unlockVault } from '@/commands/shared.js';
 
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`;
+
+async function mergeServerChanges(
+  projectId: string,
+  environment: string,
+  projectKey: string,
+  local: string,
+  latest: { version: number; content: string },
+) {
+  const synced = syncedVersion(projectId, environment);
+  if (synced === undefined || synced >= latest.version) return local;
+  const base = await versionContent(projectId, environment, synced, projectKey);
+  if (base === null) {
+    warn(`v${synced}, the version your .env started from, is no longer on the server: compare carefully before pushing.`);
+    return local;
+  }
+  if (sameEnv(base, local)) return latest.content;
+  info(`"${environment}" moved from v${synced} to v${latest.version} since your last sync: merging it into your .env.`);
+  return (await mergeEnv(base, local, latest.content, conflictResolver())).content;
+}
 
 export const pushCommand = defineGitgoneCommand({
   meta: {
@@ -33,29 +55,49 @@ export const pushCommand = defineGitgoneCommand({
   run: async ({ args, ctx }) => {
     const { projectId } = linkedProject();
     if (!envFileExists()) throw new UsageError('No .env file in this folder.', 'gitgone pull');
-    const content = readEnvFile();
+    let content = readEnvFile();
+    assertValidEnv(validateEnv(content));
     const environment = await resolveEnvironment(ctx, projectId, args.env, { allowNew: true });
     const privateKey = await unlockVault(ctx);
 
     const progress = spinner('Unlocking your vault...');
-    let before: Record<string, string> = {};
+    let server = '';
     let existingKey: Awaited<ReturnType<typeof fetchEnvironmentKey>> | undefined;
+    let latestVersion: number | null = null;
     if (!environment.isNew) {
       progress.update('Comparing with the server...');
       existingKey = await fetchEnvironmentKey(projectId, environment.name, privateKey);
       const latest = await fetchLatest(projectId, environment.name);
-      if (latest) before = dotenv.parse(decryptLatest(latest, existingKey.projectKey, projectId, environment.name));
+      progress.stop();
+      if (latest) {
+        latestVersion = latest.version;
+        server = decryptLatest(latest, existingKey.projectKey, projectId, environment.name);
+        const merged = await mergeServerChanges(projectId, environment.name, existingKey.projectKey, content, {
+          version: latest.version,
+          content: server,
+        });
+        if (!sameEnv(merged, content)) {
+          assertValidEnv(validateEnv(merged));
+          writeEnvFile(merged);
+          markSynced(projectId, environment.name, latest.version);
+          info(`Your .env now includes the changes of v${latest.version}.`);
+          content = merged;
+        }
+      }
     }
     progress.stop();
 
-    const changes = diffVariables(before, dotenv.parse(content));
-    if (!environment.isNew && countChanges(changes) === 0) {
+    const changes = diffVariables(dotenv.parse(server), dotenv.parse(content));
+    const comments = commentsOnly(changes, server, content);
+    if (!environment.isNew && countChanges(changes) === 0 && !comments) {
+      if (latestVersion !== null) markSynced(projectId, environment.name, latestVersion);
       info(`Nothing to push: "${environment.name}" is up to date.`);
       return { pushed: false, environment: environment.name, changes };
     }
 
-    note(environment.isNew ? `New environment "${environment.name}"` : `Changes to "${environment.name}"`, changeLines(changes));
-    const accepted = await ask.confirm({ message: `Push ${plural(countChanges(changes), 'change')} to "${environment.name}"?`, initial: true });
+    note(environment.isNew ? `New environment "${environment.name}"` : `Changes to "${environment.name}"`, changeLines(changes, comments));
+    const count = countChanges(changes) + (comments ? 1 : 0);
+    const accepted = await ask.confirm({ message: `Push ${plural(count, 'change')} to "${environment.name}"?`, initial: true });
     if (!accepted) {
       warn('Push cancelled.');
       return { pushed: false, environment: environment.name, changes };
@@ -64,6 +106,7 @@ export const pushCommand = defineGitgoneCommand({
     const sending = spinner('Encrypting and sending...');
     const key = existingKey ?? (await initializeEnvironmentKey(projectId, environment.name, askToTrust));
     const snapshot = await pushSnapshot(projectId, environment.name, content, key);
+    markSynced(projectId, environment.name, snapshot.version);
     sending.succeed(`Pushed "${environment.name}" v${snapshot.version}`);
 
     if (key.scope === 'project' && key.canSeparate) {
@@ -78,7 +121,7 @@ export const pushCommand = defineGitgoneCommand({
   },
 });
 
-type Pulled = { environment: string; version: number | null; content: string | null };
+type Pulled = { environment: string; version: number | null; content: string | null; projectId?: string; projectKey?: string };
 
 async function readTokenEnvironment(token: string, wanted: string | undefined): Promise<Pulled> {
   const progress = spinner('Fetching secrets with GITGONE_TOKEN...');
@@ -98,8 +141,25 @@ async function readAsMember(ctx: CliContext, wanted: string | undefined): Promis
   const { projectKey } = await fetchEnvironmentKey(projectId, environment, privateKey);
   const snapshot = await fetchLatest(projectId, environment);
   progress.stop();
-  if (!snapshot) return { environment, version: null, content: null };
-  return { environment, version: snapshot.version, content: decryptLatest(snapshot, projectKey, projectId, environment) };
+  if (!snapshot) return { environment, version: null, content: null, projectId, projectKey };
+  return {
+    environment,
+    version: snapshot.version,
+    content: decryptLatest(snapshot, projectKey, projectId, environment),
+    projectId,
+    projectKey,
+  };
+}
+
+async function mergeLocalChanges(pulled: Pulled & { version: number; content: string }, local: string) {
+  const { projectId, projectKey, environment, version, content } = pulled;
+  if (!projectId || !projectKey) return null;
+  const synced = syncedVersion(projectId, environment);
+  if (synced === undefined || synced > version) return null;
+  if (synced === version) return local;
+  const base = await versionContent(projectId, environment, synced, projectKey);
+  if (base === null) return null;
+  return (await mergeEnv(base, local, content, conflictResolver())).content;
 }
 
 export const pullCommand = defineGitgoneCommand({
@@ -112,30 +172,55 @@ export const pullCommand = defineGitgoneCommand({
   args: { ...ENV_ARG },
   run: async ({ args, ctx }) => {
     const token = tokenFromEnv();
-    const { environment, version, content } = token ? await readTokenEnvironment(token, args.env) : await readAsMember(ctx, args.env);
+    const pulled = token ? await readTokenEnvironment(token, args.env) : await readAsMember(ctx, args.env);
+    const { environment, version, content } = pulled;
+    const synced = () => {
+      if (pulled.projectId && version !== null) markSynced(pulled.projectId, environment, version);
+    };
 
-    if (content === null) {
-      if (!envFileExists()) writeEnvFile(`# GitGone environment: ${environment}\n`);
+    if (content === null || version === null) {
+      if (!envFileExists()) writeEnvFile(emptyEnvFile(environment));
       warn(`"${environment}" has no secrets yet.`, 'gitgone push');
       return { environment, version: null, changes: diffVariables({}, {}), file: '.env' };
     }
 
-    const local = envFileExists() ? dotenv.parse(readEnvFile()) : {};
-    const changes = diffVariables(local, dotenv.parse(content));
-    if (envFileExists() && countChanges(changes) === 0) {
+    if (!envFileExists()) {
+      writeEnvFile(content);
+      synced();
+      success(`Pulled "${environment}" v${version} into .env`);
+      return { environment, version, changes: diffVariables({}, dotenv.parse(content)), file: '.env' };
+    }
+
+    const local = readEnvFile();
+    const changes = diffVariables(dotenv.parse(local), dotenv.parse(content));
+    if (sameEnv(local, content)) {
+      synced();
       info(`.env is already up to date with "${environment}" v${version}.`);
       return { environment, version, changes, file: '.env' };
     }
 
-    if (envFileExists()) {
-      note('Changes to your local .env', changeLines(changes));
-      const accepted = await ask.confirm({ message: 'Overwrite your local .env?', initial: true });
-      if (!accepted) {
-        warn('Pull cancelled.');
+    const merged = await mergeLocalChanges({ ...pulled, version, content }, local);
+    if (merged !== null) {
+      if (sameEnv(merged, local)) {
+        synced();
+        info(`.env is based on "${environment}" v${version}, with changes not pushed yet.`, 'gitgone push');
         return { environment, version, changes, file: '.env', written: false };
       }
+      writeEnvFile(merged);
+      synced();
+      if (sameEnv(merged, content)) success(`Pulled "${environment}" v${version} into .env`);
+      else success(`Pulled "${environment}" v${version} into .env and kept your changes`, 'gitgone push');
+      return { environment, version, changes: diffVariables(dotenv.parse(local), dotenv.parse(merged)), file: '.env' };
+    }
+
+    note('Changes to your local .env', changeLines(changes, commentsOnly(changes, local, content)));
+    const accepted = await ask.confirm({ message: 'Overwrite your local .env?', initial: true });
+    if (!accepted) {
+      warn('Pull cancelled.');
+      return { environment, version, changes, file: '.env', written: false };
     }
     writeEnvFile(content);
+    synced();
     success(`Pulled "${environment}" v${version} into .env`);
     return { environment, version, changes, file: '.env' };
   },
@@ -259,6 +344,7 @@ export const rollbackCommand = defineGitgoneCommand({
     const content = decryptSnapshot(await fetchVersion(target.id), key.projectKey, { projectId, environment });
     const snapshot = await pushSnapshot(projectId, environment, content, key, { rollbackOf: target.id });
     writeEnvFile(content);
+    markSynced(projectId, environment, snapshot.version);
     progress.succeed(`Restored v${target.version} of "${environment}" as v${snapshot.version}, local .env updated`);
     return { environment, restored: target.version, version: snapshot.version };
   },

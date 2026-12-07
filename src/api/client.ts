@@ -4,6 +4,7 @@ export class ApiError extends Error {
   constructor(
     message: string,
     public status: number,
+    public code?: string,
   ) {
     super(message);
   }
@@ -14,7 +15,7 @@ export type RequestOptions = Omit<RequestInit, 'body'> & {
   requireAuth?: boolean;
 };
 
-type ErrorBody = { message?: string; errors?: { message: string }[] } | null;
+type ErrorBody = { message?: string; code?: string; errors?: { message: string }[] } | null;
 
 const errorMessage = (data: ErrorBody, status: number) => {
   if (data?.errors) return data.errors.map((e) => e.message).join(', ');
@@ -52,7 +53,7 @@ export async function api<T = void>(path: string, options: RequestOptions = {}):
   if (response.status === 204) return null as T;
 
   const data = await response.json().catch(() => null);
-  if (!response.ok) throw new ApiError(errorMessage(data as ErrorBody, response.status), response.status);
+  if (!response.ok) throw new ApiError(errorMessage(data as ErrorBody, response.status), response.status, (data as ErrorBody)?.code);
   return data as T;
 }
 

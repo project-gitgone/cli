@@ -1,4 +1,4 @@
-import { api } from '@/api/client.js';
+import { api, ApiError } from '@/api/client.js';
 import type { Recipient, StoredSnapshot } from '@/api/types.js';
 import { getConfig } from '@/lib/config.js';
 import {
@@ -32,8 +32,26 @@ type Rotation = { keyVersion: number; revokedTokens: number };
 
 type Progress = (step: string) => void;
 
-export const fetchKey = async ({ base }: Keyring, privateKey: string): Promise<Key> => {
-  const data = await api<KeyResponse>(base);
+const isUninitialized = (error: unknown) => error instanceof ApiError && error.code === 'KEY_NOT_INITIALIZED';
+
+export async function setupProjectKey(projectId: string, publicKey = getConfig().publicKey) {
+  if (!publicKey) throw new Error('No key on this machine. Run "gitgone login" first.');
+  const encryptedKey = encryptProjectKeyForUser(generateProjectKey(), publicKey);
+  await api(`/api/keys/${projectId}/setup`, { method: 'POST', body: { encryptedKey } });
+}
+
+async function readKey(keyring: Keyring) {
+  try {
+    return await api<KeyResponse>(keyring.base);
+  } catch (error) {
+    if (!isUninitialized(error)) throw error;
+    await setupProjectKey(keyring.projectId);
+    return api<KeyResponse>(keyring.base);
+  }
+}
+
+export const fetchKey = async (keyring: Keyring, privateKey: string): Promise<Key> => {
+  const data = await readKey(keyring);
   return {
     projectKey: decryptProjectKey(data.encryptedKey, privateKey),
     keyVersion: data.keyVersion ?? 1,

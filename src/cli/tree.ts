@@ -8,6 +8,8 @@ import { logCommand } from '@/commands/log.js';
 import { initCommand, projectCommand } from '@/commands/project.js';
 import { roleCommand } from '@/commands/role.js';
 import { historyCommand, pullCommand, pushCommand, rollbackCommand, runCommand } from '@/commands/secrets.js';
+import { stashCommand } from '@/commands/stash.js';
+import { switchCommand } from '@/commands/switch.js';
 import { loginCommand, logoutCommand, statusCommand, whoamiCommand } from '@/commands/session.js';
 import { teamCommand } from '@/commands/team.js';
 import { tokenCommand } from '@/commands/token.js';
@@ -25,6 +27,8 @@ export const tree = defineGitgoneCommand({
     pull: pullCommand,
     push: pushCommand,
     run: runCommand,
+    switch: switchCommand,
+    stash: stashCommand,
     history: historyCommand,
     log: logCommand,
     rollback: rollbackCommand,
