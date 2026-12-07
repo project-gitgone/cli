@@ -1,5 +1,13 @@
 # @project-gitgone/cli
 
+## 26.12.1
+
+### Patch Changes
+
+- [`f48273c`](https://github.com/project-gitgone/cli/commit/f48273ce7121e36f5f987dfd47c5c5154249693d) Thanks [@Asuniia](https://github.com/Asuniia)! - A conflict now shows the value before, yours and the server's, with who pushed it and when. Values stay hidden until you choose "Show the values".
+
+- [`f48273c`](https://github.com/project-gitgone/cli/commit/f48273ce7121e36f5f987dfd47c5c5154249693d) Thanks [@Asuniia](https://github.com/Asuniia)! - `push` and `rollback` work on projects that keep secrets in memory only: the server version is read in memory, nothing from it is written to `.env`, and `push` warns when it cannot merge what others pushed since your last sync.
+
 ## 26.12.0
 
 ### Minor Changes
