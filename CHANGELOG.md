@@ -1,5 +1,32 @@
 # @project-gitgone/cli
 
+## 26.13.0
+
+### Minor Changes
+
+- [`3784c43`](https://github.com/project-gitgone/cli/commit/3784c43eaf30e0685591f6dd584fdec857f1561f) Thanks [@Asuniia](https://github.com/Asuniia)! - - `gitgone run` hides secret values in the output of the command when it is not a terminal (CI, AI agents); `--mask` and `--no-mask` force it.
+  - New `gitgone export --format github|dotenv`, and a GitHub Action (`action.yml`) that loads the secrets of a CI token into a job, masked in the logs.
+
+- [`98c97bc`](https://github.com/project-gitgone/cli/commit/98c97bc04eef85bc61a6713c1d3f791ad03d944c) Thanks [@Asuniia](https://github.com/Asuniia)! - New `gitgone project list|archive|unarchive|delete` and `gitgone env archive|unarchive|delete`. Only an archived project or environment can be deleted, after typing its name (or passing `--confirm <name>`). Archived environments are no longer offered when picking one.
+
+- [`a46b24c`](https://github.com/project-gitgone/cli/commit/a46b24cad8286708c0d60e73c29803362f8dfa9c) Thanks [@Asuniia](https://github.com/Asuniia)! - Passwordless login with a key per machine. Unlocking the vault registers the machine (an Ed25519 signing key and a post-quantum key holding a copy of your private key, both in the system keychain), then `gitgone login` signs in with it and commands unlock without a password. New `gitgone device list|rename|revoke|pair` and `gitgone login --pair <code>` add a machine from a trusted one after comparing a safety code. `gitgone logout` revokes the machine.
+
+- [`a46b24c`](https://github.com/project-gitgone/cli/commit/a46b24cad8286708c0d60e73c29803362f8dfa9c) Thanks [@Asuniia](https://github.com/Asuniia)! - New `gitgone export --format shell|json`: `export NAME='value'` lines to load the secrets with `eval`, or a JSON object of the variables.
+
+- [`a46b24c`](https://github.com/project-gitgone/cli/commit/a46b24cad8286708c0d60e73c29803362f8dfa9c) Thanks [@Asuniia](https://github.com/Asuniia)! - Keys are now shared with the post-quantum hybrid KEM X-Wing (X25519 + ML-KEM-768) instead of RSA-4096, and each copy of a key is bound to its project and environment. The first unlock migrates the account: new key pair signed by the old RSA key, every held key and local stash re-encrypted, RSA copies replaced on the server. Teammates' CLIs trust the new key when the signature matches the RSA key they pinned.
+
+- [`9f8bf7f`](https://github.com/project-gitgone/cli/commit/9f8bf7fc1b12d2b0a3c44578c8a6dcb7c48b104b) Thanks [@Asuniia](https://github.com/Asuniia)! - New `gitgone device protect` and `gitgone device unprotect`: the keys of this machine can be sealed with a FIDO2 security key (YubiKey, SoloKey, Titan...) through its hmac-secret extension, so they cannot be used without a touch of the key. Needs the FIDO2 tools of libfido2.
+
+- [`a46b24c`](https://github.com/project-gitgone/cli/commit/a46b24cad8286708c0d60e73c29803362f8dfa9c) Thanks [@Asuniia](https://github.com/Asuniia)! - New `gitgone share create|open`: one-time links to share variables (or text from stdin) with someone without an account, encrypted with a key that stays in the link fragment, expiring after 1h to 7d. New `gitgone rotate`: lists the variables whose value has not changed since someone lost access, with who still knows them, then lets you enter or generate new values and pushes a new version.
+
+- [`9f8bf7f`](https://github.com/project-gitgone/cli/commit/9f8bf7fc1b12d2b0a3c44578c8a6dcb7c48b104b) Thanks [@Asuniia](https://github.com/Asuniia)! - Signed versions: each version is signed by its author with a post-quantum ML-DSA-65 key, part of the `gg3` identity, and the signature is checked before a version is used. A version that was changed, or signed by another key than the one trusted for its author, is refused. Versions pushed before are accepted with a warning until a signed version is seen. Accounts migrated with a preview of the `gg3` keys must be reset by an administrator.
+
+- [`1845de3`](https://github.com/project-gitgone/cli/commit/1845de3685a10e2b6eda1a263ab5871f2d5d3bd3) Thanks [@Asuniia](https://github.com/Asuniia)! - New `gitgone update` command: checks npm for a newer CLI and installs it with the package manager it was installed with (npm, pnpm, yarn or bun). `--check` only tells whether one exists.
+
+### Patch Changes
+
+- [`9f8bf7f`](https://github.com/project-gitgone/cli/commit/9f8bf7fc1b12d2b0a3c44578c8a6dcb7c48b104b) Thanks [@Asuniia](https://github.com/Asuniia)! - Fix the vault password being asked again although it was remembered: the keychain entry no longer depends on how the server URL is written (`--server`, `GITGONE_SERVER_URL`, the `.gitgone` file or the global configuration). A key remembered by an older version is moved to the new entry without asking the password.
+
 ## 26.12.1
 
 ### Patch Changes
