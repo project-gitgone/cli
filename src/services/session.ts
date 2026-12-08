@@ -7,6 +7,8 @@ const USER_KEYS = ['publicKey', 'encryptedPrivateKey', 'keySalt', 'keyEncryption
 
 export const saveUser = (user: AuthUser) => {
   setConfig('userEmail', user.email);
+  if (user.id) setConfig('userId', user.id);
+  else deleteConfig('userId');
   for (const key of USER_KEYS) {
     const value = user[key];
     if (value === undefined || value === null) deleteConfig(key);
@@ -24,6 +26,7 @@ export const isLoggedIn = () => !!getConfig().authToken;
 export const clearSession = () => {
   deleteConfig('authToken');
   deleteConfig('userEmail');
+  deleteConfig('userId');
   for (const key of USER_KEYS) deleteConfig(key);
 };
 

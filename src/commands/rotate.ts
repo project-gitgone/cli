@@ -58,7 +58,8 @@ export const rotateCommand = defineGitgoneCommand({
       return { environment, exposed: [] };
     }
 
-    const key = await fetchEnvironmentKey(projectId, environment, await unlockVault(ctx));
+    const privateKey = await unlockVault(ctx);
+    const key = await fetchEnvironmentKey(projectId, environment, privateKey);
     const latest = await readLatest(projectId, environment, key);
     const current = latest ? dotenv.parse(latest.content) : {};
     const exposed = await exposedVariables(exposures, current, (version) =>
@@ -107,7 +108,7 @@ export const rotateCommand = defineGitgoneCommand({
     if (!(await ask.confirm({ message: `Push a new version of "${environment}" with ${rotated.length} new value(s)?`, initial: true }))) {
       return { environment, exposed: list, rotated: [] };
     }
-    const snapshot = await pushSnapshot(projectId, environment, setVariables(latest!.content, changes), key);
+    const snapshot = await pushSnapshot(projectId, environment, setVariables(latest!.content, changes), key, privateKey);
     success(`Pushed "${environment}" v${snapshot.version} with ${rotated.length} new value(s)`);
 
     const remaining = list.filter(({ name }) => !(name in changes));

@@ -1,5 +1,6 @@
 import { api, isNotFound } from '@/api/client.js';
 import { decryptSnapshot, decryptWithTokenV2, deriveTokenKeys } from '@/lib/crypto.js';
+import { openVersion } from '@/services/signatures.js';
 
 type TokenSecrets = {
   encryptedProjectKey: string;
@@ -32,10 +33,16 @@ export async function readWithToken(token: string): Promise<TokenRead> {
   }
   const { secrets } = data;
   const projectKey = decryptWithTokenV2(data.encryptedProjectKey, secret);
-  const content = decryptSnapshot(
+  const raw = decryptSnapshot(
     { ciphertext: secrets.ciphertext, iv: secrets.iv, tag: secrets.authTag, version: secrets.version, cryptoVersion: secrets.cryptoVersion },
     projectKey,
     { projectId: secrets.projectId, environment: secrets.environment },
+  );
+  const { content } = await openVersion(
+    raw,
+    secrets.cryptoVersion,
+    { projectId: secrets.projectId, environment: secrets.environment, version: secrets.version },
+    { trust: 'signature-only' },
   );
   return { projectId: secrets.projectId, environment: secrets.environment, version: secrets.version, content };
 }

@@ -5,6 +5,8 @@ import {
   approvePairing,
   fetchDevices,
   openPairing,
+  protectDevice,
+  unprotectDevice,
   renameDevice,
   revokeDevice,
   waitForClaim,
@@ -69,6 +71,37 @@ const revoke = defineGitgoneCommand({
   },
 });
 
+const protect = defineGitgoneCommand({
+  meta: {
+    name: 'protect',
+    description: 'Require a FIDO2 security key (YubiKey, SoloKey, Titan...) to use the keys of this machine',
+    examples: ['gitgone device protect'],
+  },
+  run: async ({ ctx }) => {
+    if (!ctx.interactive) throw new UsageError('Protecting this machine needs a terminal to touch the security key.');
+    if (!(await protectDevice())) {
+      info('This machine is already protected by a security key.', 'gitgone device unprotect');
+      return { protected: true };
+    }
+    success('The keys of this machine now need your security key: touch it when GitGone asks.');
+    info('The vault key is no longer remembered in the system keychain. Your password still works without the security key.');
+    return { protected: true };
+  },
+});
+
+const unprotect = defineGitgoneCommand({
+  meta: { name: 'unprotect', description: 'Stop requiring the security key on this machine' },
+  run: async ({ ctx }) => {
+    if (!ctx.interactive) throw new UsageError('This needs a terminal to touch the security key.');
+    if (!(await unprotectDevice())) {
+      info('This machine is not protected by a security key.', 'gitgone device protect');
+      return { protected: false };
+    }
+    success('The keys of this machine no longer need the security key.');
+    return { protected: false };
+  },
+});
+
 const pair = defineGitgoneCommand({
   meta: {
     name: 'pair',
@@ -101,5 +134,5 @@ const pair = defineGitgoneCommand({
 
 export const deviceCommand = defineGitgoneCommand({
   meta: { name: 'device', description: 'Manage the machines that log in without a password', group: 'Account' },
-  subCommands: { list, rename, revoke, pair },
+  subCommands: { list, rename, revoke, pair, protect, unprotect },
 });

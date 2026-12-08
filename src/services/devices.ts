@@ -6,12 +6,16 @@ import {
   generateDeviceAuthKey,
   generateKeyPair,
   isIdentityPublicKey,
+  openWithHardwareSecret,
   pairingSafetyCode,
+  sealWithHardwareSecret,
   signDeviceLogin,
   unwrapIdentity,
   wrapIdentity,
 } from '@/lib/crypto.js';
-import { forgetDeviceSecrets, keychainEnabled, recallDeviceSecrets, rememberDeviceSecrets } from '@/services/keychain.js';
+import { enrollSecurityKey, SecurityKeyError, securityKeySecret, type SecurityKeyCredential } from '@/services/fido2.js';
+import { warn } from '@/ui/messages.js';
+import { forgetDeviceSecrets, forgetVaultKey, keychainEnabled, recallDeviceSecrets, rememberDeviceSecrets } from '@/services/keychain.js';
 import { fetchMe, saveSession } from '@/services/session.js';
 
 type DeviceSecrets = { authKey: string; kemKey: string };
@@ -36,10 +40,69 @@ const newDeviceKeys = () => {
 
 export const deviceName = () => os.hostname() || 'this machine';
 
+type ProtectedSecrets = SecurityKeyCredential & { protection: 'fido2'; sealed: string };
+
+let unsealed: { deviceId: string; secrets: DeviceSecrets } | null = null;
+
+async function readSecrets(deviceId: string, userId: string, raw: string): Promise<DeviceSecrets> {
+  const stored = JSON.parse(raw) as DeviceSecrets | ProtectedSecrets;
+  if (!('protection' in stored)) return stored;
+  if (unsealed?.deviceId === deviceId) return unsealed.secrets;
+  const secret = await securityKeySecret(stored);
+  const secrets = JSON.parse(openWithHardwareSecret(stored.sealed, secret, Buffer.from(stored.salt, 'base64'), userId)) as DeviceSecrets;
+  unsealed = { deviceId, secrets };
+  return secrets;
+}
+
 async function storedDevice() {
   const device = getConfig().device;
   const raw = device && (await recallDeviceSecrets());
-  return device && raw ? { ...device, secrets: JSON.parse(raw) as DeviceSecrets } : null;
+  return device && raw ? { ...device, secrets: await readSecrets(device.id, device.userId, raw) } : null;
+}
+
+async function unlockedDevice() {
+  try {
+    return await storedDevice();
+  } catch (error) {
+    if (!(error instanceof SecurityKeyError)) throw error;
+    warn(error.message, 'your password still works');
+    return null;
+  }
+}
+
+const requireStoredDevice = async () => {
+  const device = await storedDevice();
+  if (!device) throw new Error('This machine is not registered yet: unlock your vault once with "gitgone pull" or "gitgone login".');
+  return device;
+};
+
+export async function protectDevice() {
+  const device = await requireStoredDevice();
+  if (device.protection) return false;
+  const enrolled = await enrollSecurityKey(getConfig().userEmail ?? device.userId);
+  const secret = await securityKeySecret(enrolled, enrolled.path);
+  const record: ProtectedSecrets = {
+    protection: 'fido2',
+    credentialId: enrolled.credentialId,
+    salt: enrolled.salt,
+    sealed: sealWithHardwareSecret(JSON.stringify(device.secrets), secret, Buffer.from(enrolled.salt, 'base64'), device.userId),
+  };
+  if (!(await rememberDeviceSecrets(device.userId, JSON.stringify(record)))) {
+    throw new Error('Could not save the keys of this machine in the system keychain.');
+  }
+  setConfig('device', { id: device.id, userId: device.userId, protection: 'fido2' });
+  await forgetVaultKey();
+  return true;
+}
+
+export async function unprotectDevice() {
+  const device = await requireStoredDevice();
+  if (!device.protection) return false;
+  if (!(await rememberDeviceSecrets(device.userId, JSON.stringify(device.secrets)))) {
+    throw new Error('Could not save the keys of this machine in the system keychain.');
+  }
+  setConfig('device', { id: device.id, userId: device.userId });
+  return true;
 }
 
 export async function forgetDevice({ revoke = false } = {}) {
@@ -58,7 +121,7 @@ export async function registerDevice(identitySecret: string) {
   const { user } = await fetchMe();
   if (!isIdentityPublicKey(user.publicKey) || !keychainEnabled()) return false;
   const { secrets, authPublicKey, kemPublicKey } = newDeviceKeys();
-  if (!(await rememberDeviceSecrets(JSON.stringify(secrets)))) return false;
+  if (!(await rememberDeviceSecrets(user.id, JSON.stringify(secrets)))) return false;
   const device = await api<{ id: string }>('/api/devices', {
     method: 'POST',
     body: { name: deviceName(), authPublicKey, encryptedIdentity: wrapIdentity(identitySecret, kemPublicKey, user.id) },
@@ -68,7 +131,7 @@ export async function registerDevice(identitySecret: string) {
 }
 
 export async function unlockWithDevice(): Promise<string | null> {
-  const device = await storedDevice();
+  const device = await unlockedDevice();
   if (!device) return null;
   try {
     const { encryptedIdentity } = await api<{ encryptedIdentity: string }>(`/api/devices/${device.id}/identity`);
@@ -93,7 +156,7 @@ async function signIn(deviceId: string, secrets: DeviceSecrets) {
 }
 
 export async function loginWithDevice(): Promise<AuthResult | null> {
-  const device = await storedDevice();
+  const device = await unlockedDevice();
   if (!device) return null;
   try {
     const result = await signIn(device.id, device.secrets);
@@ -164,7 +227,7 @@ export async function completePairing(claim: Awaited<ReturnType<typeof claimPair
       const login = await signIn(result.deviceId, claim.keys.secrets);
       saveSession(login);
       setConfig('device', { id: result.deviceId, userId: result.userId });
-      if (!(await rememberDeviceSecrets(JSON.stringify(claim.keys.secrets)))) {
+      if (!(await rememberDeviceSecrets(result.userId, JSON.stringify(claim.keys.secrets)))) {
         await forgetDevice({ revoke: true });
         throw new Error('Could not save the keys of this machine in the system keychain.');
       }

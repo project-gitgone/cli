@@ -20,6 +20,7 @@ export type ConfigSchema = {
   serverUrl: string;
   authToken?: string;
   userEmail?: string;
+  userId?: string;
   publicKey?: string;
   encryptedPrivateKey?: string;
   keySalt?: string;
@@ -27,11 +28,12 @@ export type ConfigSchema = {
   cryptoVersion?: number;
   kdfParams?: KdfParams;
   seenVersions?: Record<string, number>;
+  signedVersions?: Record<string, number>;
   syncedVersions?: Record<string, number>;
   stashes?: StashEntry[];
   keychain?: boolean;
   knownKeys?: Record<string, { email: string; fingerprint: string }>;
-  device?: { id: string; userId: string };
+  device?: { id: string; userId: string; protection?: 'fido2' };
 };
 
 const config = new Conf<ConfigSchema>({

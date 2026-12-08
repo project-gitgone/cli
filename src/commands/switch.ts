@@ -73,7 +73,7 @@ export const switchCommand = defineGitgoneCommand({
       writeEnvFile(emptyEnvFile(name));
       success(`Switched to "${name}": it has no secrets yet`, 'gitgone push');
     } else {
-      writeEnvFile(decryptLatest(latest, projectKey, projectId, name));
+      writeEnvFile(await decryptLatest(latest, projectKey, projectId, name));
       markSynced(projectId, name, latest.version);
       success(`Switched to "${name}" v${latest.version}`);
     }

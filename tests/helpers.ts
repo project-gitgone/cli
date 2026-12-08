@@ -4,7 +4,7 @@ import fs from 'fs';
 import path from 'path';
 import os from 'os';
 import { nanoid } from 'nanoid';
-import { clearConfig } from '@/lib/config.js';
+import { clearConfig, setConfig } from '@/lib/config.js';
 
 export const setupEnvironment = () => {
   const testId = nanoid();
@@ -17,6 +17,8 @@ export const setupEnvironment = () => {
   process.env.XDG_CONFIG_HOME = path.join(tmpDir, 'config');
   process.chdir(tmpDir);
   clearConfig();
+  setConfig('userId', 'usr_test');
+  setConfig('userEmail', 'test@example.com');
 
   return {
     tmpDir,

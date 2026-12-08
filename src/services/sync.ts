@@ -1,7 +1,6 @@
 import type { HistoryEntry } from '@/api/types.js';
 import { getConfig, setConfig } from '@/lib/config.js';
-import { decryptSnapshot } from '@/lib/crypto.js';
-import { fetchHistory, fetchVersion } from '@/services/snapshots.js';
+import { fetchHistory, fetchVersion, readVersion } from '@/services/snapshots.js';
 
 const syncKey = (projectId: string, environment: string) => `${process.cwd()}|${projectId}|${environment}`;
 
@@ -14,7 +13,7 @@ export const markSynced = (projectId: string, environment: string, version: numb
 async function contentOf(entries: HistoryEntry[], projectId: string, environment: string, version: number, projectKey: string) {
   const entry = entries.find((candidate) => candidate.version === version);
   if (!entry) return null;
-  return decryptSnapshot(await fetchVersion(entry.id), projectKey, { projectId, environment });
+  return (await readVersion(await fetchVersion(entry.id), projectKey, projectId, environment)).content;
 }
 
 export async function versionContent(projectId: string, environment: string, version: number, projectKey: string) {

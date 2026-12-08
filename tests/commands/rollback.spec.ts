@@ -84,14 +84,14 @@ test.group('Rollback Command', (group) => {
 
     assert.isNotNull(rolledBackData);
     assert.equal(rolledBackData.version, 3);
-    assert.equal(rolledBackData.cryptoVersion, 2);
+    assert.equal(rolledBackData.cryptoVersion, 3);
     assert.equal(rolledBackData.rollbackOf, 'snap_1');
     const restored = decryptSnapshot(
-      { ...rolledBackData.encryptedData, tag: rolledBackData.encryptedData.authTag, version: 3, cryptoVersion: 2 },
+      { ...rolledBackData.encryptedData, tag: rolledBackData.encryptedData.authTag, version: 3, cryptoVersion: 3 },
       projectKey,
       { projectId, environment: 'development' }
     );
-    assert.equal(restored, oldSecretContent);
+    assert.equal(JSON.parse(restored).content, oldSecretContent);
 
     restoreFetch()
   })

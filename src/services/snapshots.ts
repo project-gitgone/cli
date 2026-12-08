@@ -3,6 +3,9 @@ import type { HistoryEntry, StoredSnapshot } from '@/api/types.js';
 import { getConfig, setConfig } from '@/lib/config.js';
 import { decryptSnapshot, encryptSnapshot, type EncryptedSnapshot } from '@/lib/crypto.js';
 import type { Key } from '@/services/keyring.js';
+import { openVersion, sealVersion, SIGNED_CRYPTO_VERSION, type SignatureCheck } from '@/services/signatures.js';
+import { askToTrustSigner } from '@/ui/trust.js';
+import { warn } from '@/ui/messages.js';
 
 const query = (projectId: string, environment: string) =>
   new URLSearchParams({ projectId, env: environment }).toString();
@@ -18,11 +21,25 @@ export const assertFreshVersion = (projectId: string, environment: string, versi
   setConfig('seenVersions', { ...seen, [key]: Math.max(version, seen[key] ?? 0) });
 };
 
-export const decryptLatest = (snapshot: EncryptedSnapshot, projectKey: string, projectId: string, environment: string) => {
-  const content = decryptSnapshot(snapshot, projectKey, { projectId, environment });
+const signerTrust: SignatureCheck = { trust: askToTrustSigner };
+
+export async function readVersion(
+  snapshot: EncryptedSnapshot,
+  projectKey: string,
+  projectId: string,
+  environment: string,
+  check: SignatureCheck = signerTrust,
+) {
+  const raw = decryptSnapshot(snapshot, projectKey, { projectId, environment });
+  return openVersion(raw, snapshot.cryptoVersion, { projectId, environment, version: snapshot.version }, check);
+}
+
+export async function decryptLatest(snapshot: EncryptedSnapshot, projectKey: string, projectId: string, environment: string) {
+  const { content, signer } = await readVersion(snapshot, projectKey, projectId, environment);
   assertFreshVersion(projectId, environment, snapshot.version);
+  if (!signer) warn(`v${snapshot.version} of "${environment}" is not signed: its author cannot be verified.`, 'the next gitgone push signs it');
   return content;
-};
+}
 
 export const fetchHistory = (projectId: string, environment: string) =>
   api<HistoryEntry[]>(`/api/secrets/history?${query(projectId, environment)}`);
@@ -55,17 +72,19 @@ export async function pushSnapshot(
   environment: string,
   content: string,
   key: Pick<Key, 'projectKey' | 'keyVersion'> & { scope?: Key['scope'] },
+  privateKey: string,
   options: { rollbackOf?: string } = {},
 ) {
   const version = (await latestVersion(projectId, environment)) + 1;
-  const encryptedData = encryptSnapshot(content, key.projectKey, { projectId, environment, version });
+  const sealed = await sealVersion(content, { projectId, environment, version }, privateKey);
+  const encryptedData = encryptSnapshot(sealed, key.projectKey, { projectId, environment, version });
 
   const snapshot = await api<{ id: string; version: number }>('/api/secrets', {
     method: 'POST',
     body: {
       projectId,
       environment,
-      cryptoVersion: 2,
+      cryptoVersion: SIGNED_CRYPTO_VERSION,
       version,
       keyScope: key.scope ?? 'project',
       ...(options.rollbackOf ? { rollbackOf: options.rollbackOf } : {}),
@@ -92,5 +111,5 @@ export async function inMemoryIfRequired<T>(read: (mode?: 'memory') => Promise<T
 export async function readLatest(projectId: string, environment: string, key: Pick<Key, 'projectKey'>) {
   const snapshot = await fetchLatest(projectId, environment, 'memory');
   if (!snapshot) return null;
-  return { version: snapshot.version, content: decryptLatest(snapshot, key.projectKey, projectId, environment) };
+  return { version: snapshot.version, content: await decryptLatest(snapshot, key.projectKey, projectId, environment) };
 }

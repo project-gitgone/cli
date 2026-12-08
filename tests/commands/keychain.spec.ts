@@ -10,7 +10,7 @@ import { resetOutput, setOutput } from '@/ui/output.js'
 import { answers, invoke, memorySecretStore, setupEnvironment } from '@tests/helpers.js'
 
 const PASSWORD = 'correct horse battery staple'
-const ACCOUNT = 'ada@example.com@https://gitgone.example.com'
+const vaultAccount = () => `ada@example.com#vault:${getConfig().kdfParams!.salt}`
 const ctx = { interactive: true, json: false, yes: false }
 
 function signIn(password = PASSWORD) {
@@ -44,20 +44,42 @@ test.group('Vault keychain', (group) => {
     const privateKey = signIn()
     answers([PASSWORD])
     assert.equal(await unlockVault(ctx), privateKey)
-    assert.isTrue(store.entries.has(ACCOUNT))
+    assert.isTrue(store.entries.has(vaultAccount()))
     assert.include(output, 'remembered in the system keychain')
-    assert.notInclude(store.entries.get(ACCOUNT)!, PASSWORD)
+    assert.notInclude(store.entries.get(vaultAccount())!, PASSWORD)
 
     answers([])
     assert.equal(await unlockVault(ctx), privateKey)
+
+    process.env.GITGONE_SERVER_URL = 'https://gitgone.example.com/'
+    try {
+      answers([])
+      assert.equal(await unlockVault(ctx), privateKey)
+    } finally {
+      delete process.env.GITGONE_SERVER_URL
+    }
+  })
+
+  test('a key remembered under the server URL is moved to the vault entry', async ({ assert }) => {
+    const privateKey = signIn()
+    answers([PASSWORD])
+    await unlockVault(ctx)
+    const remembered = store.entries.get(vaultAccount())!
+    store.entries.delete(vaultAccount())
+    store.entries.set('ada@example.com@https://gitgone.example.com', remembered)
+
+    answers([])
+    assert.equal(await unlockVault(ctx), privateKey)
+    assert.equal(store.entries.get(vaultAccount()), remembered)
+    assert.isFalse(store.entries.has('ada@example.com@https://gitgone.example.com'))
   })
 
   test('a remembered key that no longer opens the vault is forgotten', async ({ assert }) => {
     const privateKey = signIn()
-    store.entries.set(ACCOUNT, Buffer.alloc(32, 7).toString('base64'))
+    store.entries.set(vaultAccount(), Buffer.alloc(32, 7).toString('base64'))
     answers([PASSWORD])
     assert.equal(await unlockVault(ctx), privateKey)
-    assert.notEqual(store.entries.get(ACCOUNT), Buffer.alloc(32, 7).toString('base64'))
+    assert.notEqual(store.entries.get(vaultAccount()), Buffer.alloc(32, 7).toString('base64'))
   })
 
   test('a wrong password is not remembered', async ({ assert }) => {

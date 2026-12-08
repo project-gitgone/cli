@@ -6,13 +6,12 @@ import dotenv from 'dotenv';
 import { ENV_ARG, defineGitgoneCommand, requireArg } from '@/cli/command.js';
 import type { CliContext } from '@/cli/context.js';
 import { UsageError } from '@/cli/errors.js';
-import { decryptSnapshot } from '@/lib/crypto.js';
 import { rotateKey } from '@/flows/rotation.js';
 import { commentsOnly, countChanges, diffVariables } from '@/services/diff.js';
 import { mergeEnv, sameEnv, validateEnv } from '@/services/env-content.js';
 import { changesSince, markSynced, syncedVersion } from '@/services/sync.js';
 import { environmentKeyring, fetchEnvironmentKey, initializeEnvironmentKey } from '@/services/keyring.js';
-import { decryptLatest, fetchHistory, fetchLatest, fetchVersion, inMemoryIfRequired, pushSnapshot } from '@/services/snapshots.js';
+import { decryptLatest, fetchHistory, fetchLatest, fetchVersion, inMemoryIfRequired, pushSnapshot, readVersion } from '@/services/snapshots.js';
 import { createMasker, maskableValues } from '@/services/mask.js';
 import { readWithToken, tokenFromEnv } from '@/services/token-access.js';
 import { fetchProject } from '@/services/workspace.js';
@@ -83,11 +82,11 @@ export const pushCommand = defineGitgoneCommand({
       progress.stop();
       if (latest && memoryOnly) {
         latestVersion = latest.version;
-        server = decryptLatest(latest, existingKey.projectKey, projectId, environment.name);
+        server = await decryptLatest(latest, existingKey.projectKey, projectId, environment.name);
         warnUnmerged(projectId, environment.name, latest);
       } else if (latest) {
         latestVersion = latest.version;
-        server = decryptLatest(latest, existingKey.projectKey, projectId, environment.name);
+        server = await decryptLatest(latest, existingKey.projectKey, projectId, environment.name);
         const merged = await mergeServerChanges(projectId, environment.name, existingKey.projectKey, content, {
           version: latest.version,
           content: server,
@@ -121,7 +120,7 @@ export const pushCommand = defineGitgoneCommand({
 
     const sending = spinner('Encrypting and sending...');
     const key = existingKey ?? (await initializeEnvironmentKey(projectId, environment.name, askToTrust));
-    const snapshot = await pushSnapshot(projectId, environment.name, content, key);
+    const snapshot = await pushSnapshot(projectId, environment.name, content, key, privateKey);
     markSynced(projectId, environment.name, snapshot.version);
     sending.succeed(`Pushed "${environment.name}" v${snapshot.version}`);
 
@@ -161,7 +160,7 @@ async function readAsMember(ctx: CliContext, wanted: string | undefined): Promis
   return {
     environment,
     version: snapshot.version,
-    content: decryptLatest(snapshot, projectKey, projectId, environment),
+    content: await decryptLatest(snapshot, projectKey, projectId, environment),
     projectId,
     projectKey,
   };
@@ -252,7 +251,7 @@ async function serverSecrets(ctx: CliContext, projectId: string, environment: st
     return {};
   }
   progress.succeed(`Secrets of "${environment}" v${snapshot.version} injected`);
-  return dotenv.parse(decryptLatest(snapshot, projectKey, projectId, environment));
+  return dotenv.parse(await decryptLatest(snapshot, projectKey, projectId, environment));
 }
 
 export const runCommand = defineGitgoneCommand({
@@ -437,8 +436,8 @@ export const rollbackCommand = defineGitgoneCommand({
     const progress = spinner('Restoring...');
     const key = await fetchEnvironmentKey(projectId, environment, privateKey);
     const { value: stored, memoryOnly } = await inMemoryIfRequired((mode) => fetchVersion(target.id, mode));
-    const content = decryptSnapshot(stored, key.projectKey, { projectId, environment });
-    const snapshot = await pushSnapshot(projectId, environment, content, key, { rollbackOf: target.id });
+    const { content } = await readVersion(stored, key.projectKey, projectId, environment);
+    const snapshot = await pushSnapshot(projectId, environment, content, key, privateKey, { rollbackOf: target.id });
     if (memoryOnly) {
       progress.succeed(`Restored v${target.version} of "${environment}" as v${snapshot.version}: this project keeps secrets in memory only, .env was not changed`);
       return { environment, restored: target.version, version: snapshot.version };

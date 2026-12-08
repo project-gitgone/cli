@@ -69,9 +69,9 @@ const password = defineGitgoneCommand({
       method: 'POST',
       body: { currentAuthKey: deriveAccountKeys(current, kdf).authKey, ...buildAccountCredentials(next, privateKey) },
     });
+    await forgetVaultKey();
     saveUser(result.user);
     progress.succeed('Password changed. Your other sessions are logged out.');
-    await forgetVaultKey();
     await rememberVault(next);
     return { changed: true };
   },

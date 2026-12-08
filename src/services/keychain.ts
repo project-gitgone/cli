@@ -25,16 +25,35 @@ export const setSecretStore = (next: SecretStore) => {
 
 export const keychainEnabled = () => getConfig().keychain !== false;
 
-const accountName = () => {
+const legacyAccountName = () => {
   const email = getConfig().userEmail;
   return email ? `${email}@${getServerUrl()}` : null;
 };
 
+const vaultAccount = () => {
+  const { userEmail, kdfParams } = getConfig();
+  return userEmail && kdfParams ? `${userEmail}#vault:${kdfParams.salt}` : null;
+};
+
+async function readBack(account: string, value: string) {
+  await store.set(account, value);
+  return (await store.get(account)) === value;
+}
+
+async function recallLegacyVaultKey(account: string) {
+  const legacy = legacyAccountName();
+  if (!legacy) return null;
+  const value = await store.get(legacy);
+  if (!value) return null;
+  if (await readBack(account, value)) await store.delete(legacy).catch(() => undefined);
+  return value;
+}
+
 export async function recallVaultKey(): Promise<Buffer | null> {
-  const account = accountName();
+  const account = vaultAccount();
   if (!account || !keychainEnabled()) return null;
   try {
-    const value = await store.get(account);
+    const value = (await store.get(account)) ?? (await recallLegacyVaultKey(account));
     return value ? Buffer.from(value, 'base64') : null;
   } catch {
     return null;
@@ -42,18 +61,16 @@ export async function recallVaultKey(): Promise<Buffer | null> {
 }
 
 export async function rememberVaultKey(vaultKey: Buffer): Promise<boolean> {
-  const account = accountName();
+  const account = vaultAccount();
   if (!account || !keychainEnabled()) return false;
   try {
-    await store.set(account, vaultKey.toString('base64'));
-    return true;
+    return await readBack(account, vaultKey.toString('base64'));
   } catch {
     return false;
   }
 }
 
-export async function forgetVaultKey() {
-  const account = accountName();
+async function forget(account: string | null) {
   if (!account) return;
   try {
     await store.delete(account);
@@ -62,10 +79,12 @@ export async function forgetVaultKey() {
   }
 }
 
-const deviceAccount = () => {
-  const account = accountName();
-  return account ? `${account}#device` : null;
-};
+export async function forgetVaultKey() {
+  await forget(vaultAccount());
+  await forget(legacyAccountName());
+}
+
+const deviceAccount = (userId = getConfig().device?.userId) => (userId ? `device:${userId}` : null);
 
 export async function recallDeviceSecrets(): Promise<string | null> {
   const account = deviceAccount();
@@ -77,23 +96,16 @@ export async function recallDeviceSecrets(): Promise<string | null> {
   }
 }
 
-export async function rememberDeviceSecrets(value: string): Promise<boolean> {
-  const account = deviceAccount();
+export async function rememberDeviceSecrets(userId: string, value: string): Promise<boolean> {
+  const account = deviceAccount(userId);
   if (!account || !keychainEnabled()) return false;
   try {
-    await store.set(account, value);
-    return (await store.get(account)) === value;
+    return await readBack(account, value);
   } catch {
     return false;
   }
 }
 
 export async function forgetDeviceSecrets() {
-  const account = deviceAccount();
-  if (!account) return;
-  try {
-    await store.delete(account);
-  } catch {
-    return;
-  }
+  await forget(deviceAccount());
 }

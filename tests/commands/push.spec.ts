@@ -3,6 +3,7 @@ import { setupEnvironment, mockFetch, answers, invoke } from '@tests/helpers.js'
 import fs from 'fs'
 import crypto from 'node:crypto'
 import { pushCommand } from '@/commands/secrets.js'
+import { openVersion } from '@/services/signatures.js'
 import { setConfig, setLocalConfig } from '@/lib/config.js'
 import { decryptSnapshot, encryptVault, encryptProjectKeyForUser, generateKeyPair } from '@/lib/crypto.js'
 
@@ -75,16 +76,19 @@ test.group('Push Command', (group) => {
     assert.exists(pushedData.encryptedData.ciphertext);
     assert.exists(pushedData.encryptedData.iv);
     assert.exists(pushedData.encryptedData.authTag);
-    assert.equal(pushedData.cryptoVersion, 2);
+    assert.equal(pushedData.cryptoVersion, 3);
     assert.equal(pushedData.version, 1);
     assert.equal(pushedData.keyVersion, 1);
 
-    const pushed = decryptSnapshot(
-      { ...pushedData.encryptedData, tag: pushedData.encryptedData.authTag, version: 1, cryptoVersion: 2 },
+    const raw = decryptSnapshot(
+      { ...pushedData.encryptedData, tag: pushedData.encryptedData.authTag, version: 1, cryptoVersion: 3 },
       projectKey,
       { projectId, environment: 'live' }
     );
-    assert.equal(pushed, 'DB_URL=postgres://localhost:5432/db');
+    const pushed = await openVersion(raw, 3, { projectId, environment: 'live', version: 1 }, { trust: 'signature-only' });
+    assert.equal(pushed.content, 'DB_URL=postgres://localhost:5432/db');
+    assert.deepEqual(pushed.signer, { id: 'usr_test', email: 'test@example.com' });
+    await assert.rejects(() => openVersion(raw, 3, { projectId, environment: 'live', version: 2 }, { trust: 'signature-only' }), /signature/);
 
     restoreFetch();
   })

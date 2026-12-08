@@ -27,7 +27,7 @@ export async function startingPoint(projectId: string, environment: string, priv
   }
   const latest = await fetchLatest(projectId, environment);
   if (!latest) return { version: null, content: null };
-  return { version: latest.version, content: decryptLatest(latest, projectKey, projectId, environment) };
+  return { version: latest.version, content: await decryptLatest(latest, projectKey, projectId, environment) };
 }
 
 export const hasLocalChanges = (start: StartingPoint, local: string) =>

@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { ml_kem768_x25519 as xwing } from '@noble/post-quantum/hybrid.js';
+import { ml_dsa65 } from '@noble/post-quantum/ml-dsa.js';
 
 const VAULT_ALGO = 'aes-256-gcm';
 const SECRET_ALGO = 'aes-256-gcm';
@@ -18,21 +19,74 @@ const WRAP_PREFIX = 'v3';
 const WRAP_INFO = 'gitgone/v3/keyring';
 const CONTINUITY_INFO = 'gitgone/v3/continuity';
 
+const SIGNING_INFO = 'gitgone/v3/signing';
+const VERSION_INFO = 'gitgone/v3/version';
+const KEM_PUBLIC_LENGTH = 1216;
+const SIGNING_PUBLIC_LENGTH = 1952;
+
+const signingKeys = (seed: Uint8Array) =>
+  ml_dsa65.keygen(new Uint8Array(crypto.hkdfSync('sha256', seed, Buffer.alloc(0), SIGNING_INFO, 32)));
+
+const identityPublicBytes = (seed: Uint8Array) =>
+  Buffer.concat([xwing.keygen(seed).publicKey, signingKeys(seed).publicKey]);
+
 export const generateKeyPair = (): KeyPair => {
-  const { publicKey, secretKey } = xwing.keygen();
+  const seed = new Uint8Array(crypto.randomBytes(32));
   return {
-    publicKey: IDENTITY_PUBLIC_PREFIX + Buffer.from(publicKey).toString('base64url'),
-    privateKey: IDENTITY_SECRET_PREFIX + Buffer.from(secretKey).toString('base64url'),
+    publicKey: IDENTITY_PUBLIC_PREFIX + identityPublicBytes(seed).toString('base64url'),
+    privateKey: IDENTITY_SECRET_PREFIX + Buffer.from(seed).toString('base64url'),
   };
 };
 
-export const isIdentityPublicKey = (key: string | null | undefined) => !!key?.startsWith(IDENTITY_PUBLIC_PREFIX);
+const decodedLength = (key: string) => Buffer.from(key.slice(IDENTITY_PUBLIC_PREFIX.length), 'base64url').length;
+
+export const isIdentityPublicKey = (key: string | null | undefined) =>
+  !!key?.startsWith(IDENTITY_PUBLIC_PREFIX) && decodedLength(key) === KEM_PUBLIC_LENGTH + SIGNING_PUBLIC_LENGTH;
 
 export const isIdentitySecret = (key: string) => key.startsWith(IDENTITY_SECRET_PREFIX);
 
 const identityBytes = (key: string, prefix: string) => {
   if (!key.startsWith(prefix)) throw new Error('This key is not a post-quantum key. Update the GitGone CLI and log in again.');
   return new Uint8Array(Buffer.from(key.slice(prefix.length), 'base64url'));
+};
+
+const publicPart = (publicKey: string, start: number, length: number) => {
+  if (!isIdentityPublicKey(publicKey)) throw new Error('This public key comes from a preview of GitGone 3: an administrator must reset its owner with "gitgone user reset".');
+  return identityBytes(publicKey, IDENTITY_PUBLIC_PREFIX).subarray(start, start + length);
+};
+
+const kemPublicKey = (publicKey: string) => publicPart(publicKey, 0, KEM_PUBLIC_LENGTH);
+
+export const identityPublicKey = (identitySecret: string) =>
+  IDENTITY_PUBLIC_PREFIX + identityPublicBytes(identityBytes(identitySecret, IDENTITY_SECRET_PREFIX)).toString('base64url');
+
+export type VersionContext = { projectId: string; environment: string; version: number };
+export type VersionSigner = { id: string; email: string };
+
+const versionMessage = ({ projectId, environment, version }: VersionContext, signer: VersionSigner, content: string) =>
+  new Uint8Array(Buffer.from(`${VERSION_INFO}\0${projectId}\0${environment}\0${version}\0${signer.id}\0${signer.email}\0${content}`));
+
+export const signVersion = (identitySecret: string, context: VersionContext, signer: VersionSigner, content: string) =>
+  Buffer.from(
+    ml_dsa65.sign(versionMessage(context, signer, content), signingKeys(identityBytes(identitySecret, IDENTITY_SECRET_PREFIX)).secretKey),
+  ).toString('base64url');
+
+export const verifyVersion = (
+  publicKey: string,
+  context: VersionContext,
+  signer: VersionSigner,
+  content: string,
+  signature: string,
+) => {
+  try {
+    return ml_dsa65.verify(
+      new Uint8Array(Buffer.from(signature, 'base64url')),
+      versionMessage(context, signer, content),
+      publicPart(publicKey, KEM_PUBLIC_LENGTH, SIGNING_PUBLIC_LENGTH),
+    );
+  } catch {
+    return false;
+  }
 };
 
 export type KeyContext = { projectId: string; environment?: string };
@@ -44,7 +98,7 @@ const wrapCipherKey = (sharedSecret: Uint8Array, kemCiphertext: Uint8Array) =>
   Buffer.from(crypto.hkdfSync('sha256', sharedSecret, kemCiphertext, WRAP_INFO, 32));
 
 export const encryptProjectKeyForUser = (projectKey: string, recipientPublicKey: string, context: KeyContext) => {
-  const { cipherText, sharedSecret } = xwing.encapsulate(identityBytes(recipientPublicKey, IDENTITY_PUBLIC_PREFIX));
+  const { cipherText, sharedSecret } = xwing.encapsulate(kemPublicKey(recipientPublicKey));
   const iv = crypto.randomBytes(12);
   const cipher = crypto.createCipheriv(SECRET_ALGO, wrapCipherKey(sharedSecret, cipherText), iv);
   cipher.setAAD(wrapAad(context));
@@ -136,7 +190,7 @@ export const decryptVault = (encryptedBundle: string, passphrase: string, salt: 
 export const generateProjectKey = () => crypto.randomBytes(32).toString('base64url');
 
 export const publicKeyFingerprint = (publicKey: string) => {
-  const bytes = isIdentityPublicKey(publicKey)
+  const bytes = publicKey.startsWith(IDENTITY_PUBLIC_PREFIX)
     ? identityBytes(publicKey, IDENTITY_PUBLIC_PREFIX)
     : crypto.createPublicKey(publicKey).export({ type: 'spki', format: 'der' });
   const hex = crypto.createHash('sha256').update(bytes).digest('hex').toUpperCase();
@@ -328,7 +382,7 @@ export const decryptSnapshot = (
   projectKey: string,
   expected: { projectId: string; environment: string },
 ) => {
-  if (snapshot.cryptoVersion !== 2) {
+  if (snapshot.cryptoVersion !== 2 && snapshot.cryptoVersion !== 3) {
     return decryptSecret(snapshot.ciphertext, snapshot.iv, snapshot.tag, projectKey);
   }
 
@@ -391,3 +445,26 @@ export const decryptShare = (payload: string, key: string) => {
 };
 
 export const generateSecretValue = () => crypto.randomBytes(32).toString('base64url');
+
+const HARDWARE_SEAL_INFO = 'gitgone/v3/device-seal';
+
+const hardwareSealKey = (hardwareSecret: Buffer, salt: Buffer) =>
+  Buffer.from(crypto.hkdfSync('sha256', hardwareSecret, salt, HARDWARE_SEAL_INFO, 32));
+
+const hardwareSealAad = (userId: string) => Buffer.from(`${HARDWARE_SEAL_INFO}\0${userId}`);
+
+export const sealWithHardwareSecret = (text: string, hardwareSecret: Buffer, salt: Buffer, userId: string) => {
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv(SECRET_ALGO, hardwareSealKey(hardwareSecret, salt), iv);
+  cipher.setAAD(hardwareSealAad(userId));
+  const sealed = Buffer.concat([cipher.update(text, 'utf8'), cipher.final(), cipher.getAuthTag()]);
+  return `${iv.toString('base64url')}.${sealed.toString('base64url')}`;
+};
+
+export const openWithHardwareSecret = (bundle: string, hardwareSecret: Buffer, salt: Buffer, userId: string) => {
+  const [iv, sealed] = bundle.split('.').map((part) => Buffer.from(part, 'base64url'));
+  const decipher = crypto.createDecipheriv(SECRET_ALGO, hardwareSealKey(hardwareSecret, salt), iv);
+  decipher.setAAD(hardwareSealAad(userId));
+  decipher.setAuthTag(sealed.subarray(sealed.length - 16));
+  return Buffer.concat([decipher.update(sealed.subarray(0, sealed.length - 16)), decipher.final()]).toString('utf8');
+};

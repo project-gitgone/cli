@@ -1,7 +1,7 @@
 import type { CliContext } from '@/cli/context.js';
 import { UsageError } from '@/cli/errors.js';
 import { getConfig, getLocalConfig } from '@/lib/config.js';
-import { isIdentitySecret } from '@/lib/crypto.js';
+import { identityPublicKey, isIdentitySecret } from '@/lib/crypto.js';
 import { migrateIdentity } from '@/services/identity.js';
 import { fetchEnvironments } from '@/services/environments.js';
 import { forgetVaultKey, keychainEnabled, recallVaultKey, rememberVaultKey } from '@/services/keychain.js';
@@ -25,6 +25,7 @@ async function askVaultPassword(ctx: CliContext) {
 }
 
 export async function rememberVault(password: string) {
+  if (getConfig().device?.protection) return;
   const vaultKey = vaultKeyFromPassword(password);
   if (vaultKey && (await rememberVaultKey(vaultKey))) {
     info('Vault unlocked and remembered in the system keychain.', 'gitgone logout forgets it');
@@ -42,6 +43,10 @@ async function withDevice(privateKey: string) {
 }
 
 async function upToDate(privateKey: string, vaultKey: Buffer | null) {
+  const ownKey = getConfig().publicKey;
+  if (isIdentitySecret(privateKey) && ownKey && ownKey !== identityPublicKey(privateKey)) {
+    throw new UsageError('Your keys come from a preview of GitGone 3 and cannot sign versions.', 'ask an administrator to run gitgone user reset <email>');
+  }
   if (isIdentitySecret(privateKey)) return withDevice(privateKey);
   if (!vaultKey) throw new UsageError('Your account must be upgraded before using post-quantum keys.', 'gitgone login');
   const migrated = await migrateIdentity(privateKey, vaultKey);
