@@ -13,6 +13,7 @@ import { switchCommand } from '@/commands/switch.js';
 import { loginCommand, logoutCommand, statusCommand, whoamiCommand } from '@/commands/session.js';
 import { teamCommand } from '@/commands/team.js';
 import { tokenCommand } from '@/commands/token.js';
+import { updateCommand } from '@/commands/update.js';
 import { userCommand } from '@/commands/user.js';
 import { defineGitgoneCommand } from '@/cli/command.js';
 
@@ -43,5 +44,6 @@ export const tree = defineGitgoneCommand({
     user: userCommand,
     account: accountCommand,
     config: configCommand,
+    update: updateCommand,
   },
 });
