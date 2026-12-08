@@ -1,3 +1,6 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import { finished } from 'node:stream/promises';
 import spawn from 'cross-spawn';
 import dotenv from 'dotenv';
 import { ENV_ARG, defineGitgoneCommand, requireArg } from '@/cli/command.js';
@@ -10,6 +13,7 @@ import { mergeEnv, sameEnv, validateEnv } from '@/services/env-content.js';
 import { changesSince, markSynced, syncedVersion } from '@/services/sync.js';
 import { environmentKeyring, fetchEnvironmentKey, initializeEnvironmentKey } from '@/services/keyring.js';
 import { decryptLatest, fetchHistory, fetchLatest, fetchVersion, inMemoryIfRequired, pushSnapshot } from '@/services/snapshots.js';
+import { createMasker, maskableValues } from '@/services/mask.js';
 import { readWithToken, tokenFromEnv } from '@/services/token-access.js';
 import { fetchProject } from '@/services/workspace.js';
 import { ask } from '@/ui/ask.js';
@@ -258,7 +262,13 @@ export const runCommand = defineGitgoneCommand({
     group: 'Secrets',
     examples: ['gitgone run -- npm start', 'gitgone run -e production -- node server.js', 'GITGONE_TOKEN=v2.… gitgone run -- npm test'],
   },
-  args: { ...ENV_ARG },
+  args: {
+    ...ENV_ARG,
+    mask: {
+      type: 'boolean',
+      description: 'Hide secret values in the output (default when the output is not a terminal: CI, AI agents)',
+    },
+  },
   run: async ({ args, ctx, rawArgs }) => {
     const separator = rawArgs.indexOf('--');
     const commandParts = separator === -1 ? args._ : rawArgs.slice(separator + 1);
@@ -268,8 +278,20 @@ export const runCommand = defineGitgoneCommand({
 
     const env = { ...process.env, ...secrets };
     process.env = env;
-    const child = spawn(commandParts.join(' '), [], { stdio: 'inherit', env, shell: true });
-    child.on('exit', (code) => process.exit(code ?? 0));
+    const shouldMask = args.mask ?? !process.stdout.isTTY;
+    const stdout = shouldMask ? createMasker(maskableValues(secrets)) : null;
+    const stderr = shouldMask ? createMasker(maskableValues(secrets)) : null;
+    const child = spawn(commandParts.join(' '), [], {
+      stdio: ['inherit', stdout ? 'pipe' : 'inherit', stderr ? 'pipe' : 'inherit'],
+      env,
+      shell: true,
+    });
+    if (stdout) child.stdout?.pipe(stdout).pipe(process.stdout);
+    if (stderr) child.stderr?.pipe(stderr).pipe(process.stderr);
+    child.on('close', async (code) => {
+      await Promise.all([stdout, stderr].map((stream) => stream && finished(stream).catch(() => undefined)));
+      process.exit(code ?? 0);
+    });
     process.on('SIGINT', () => child.kill('SIGINT'));
     process.on('SIGTERM', () => child.kill('SIGTERM'));
   },
@@ -291,6 +313,49 @@ async function memberSecrets(ctx: CliContext, wanted: string | undefined) {
   if (!disallowPull && envFileExists()) return dotenv.parse(readEnvFile());
   return serverSecrets(ctx, projectId, (await resolveEnvironment(ctx, projectId, wanted)).name);
 }
+
+const EXPORT_FORMATS = ['github', 'dotenv'] as const;
+
+function exportToGithub(variables: Record<string, string>) {
+  const file = process.env.GITHUB_ENV;
+  if (!file) throw new UsageError('GITHUB_ENV is not set: --format github only works in a GitHub Actions job.');
+  const lines: string[] = [];
+  for (const [name, value] of Object.entries(variables)) {
+    for (const part of value.split('\n')) if (part.trim()) process.stdout.write(`::add-mask::${part}\n`);
+    let delimiter = `GITGONE_${crypto.randomBytes(8).toString('hex')}`;
+    while (value.includes(delimiter)) delimiter = `GITGONE_${crypto.randomBytes(8).toString('hex')}`;
+    lines.push(`${name}<<${delimiter}`, value, delimiter);
+  }
+  fs.appendFileSync(file, `${lines.join('\n')}\n`);
+}
+
+export const exportCommand = defineGitgoneCommand({
+  meta: {
+    name: 'export',
+    description: 'Write the secrets for a CI job: masked GitHub Actions variables, or a dotenv stream',
+    group: 'Secrets',
+    examples: ['GITGONE_TOKEN=v2.… gitgone export --format github', 'docker run --env-file <(gitgone export --format dotenv) app'],
+  },
+  args: {
+    ...ENV_ARG,
+    format: { type: 'string', description: 'github (default in GitHub Actions) or dotenv', valueHint: 'format' },
+  },
+  run: async ({ args, ctx }) => {
+    const format = args.format ?? (process.env.GITHUB_ACTIONS === 'true' ? 'github' : 'dotenv');
+    if (!(EXPORT_FORMATS as readonly string[]).includes(format)) throw new UsageError(`Unknown format "${format}".`, 'use github or dotenv');
+    const token = tokenFromEnv();
+    const { environment, version, content } = token ? await readTokenEnvironment(token, args.env) : await readAsMember(ctx, args.env);
+    if (content === null) throw new UsageError(`"${environment}" has no secrets yet.`);
+    const variables = dotenv.parse(content);
+    if (format === 'github') {
+      exportToGithub(variables);
+      success(`${Object.keys(variables).length} secrets of "${environment}" v${version} exported, masked in the logs`);
+    } else if (!ctx.json) {
+      process.stdout.write(content.endsWith('\n') ? content : `${content}\n`);
+    }
+    return { environment, version, names: Object.keys(variables), format };
+  },
+});
 
 const historyRows = (entries: Awaited<ReturnType<typeof fetchHistory>>) =>
   entries.map((entry) => ({

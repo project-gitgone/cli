@@ -1,4 +1,8 @@
+import dotenv from 'dotenv';
 import { api } from '@/api/client.js';
+import { decryptSnapshot } from '@/lib/crypto.js';
+import { fetchEnvironmentKey } from '@/services/keyring.js';
+import { fetchHistory, fetchVersion } from '@/services/snapshots.js';
 import type { HistoryEntry, Timeline, TimelineEvent } from '@/api/types.js';
 import { diffVariables } from '@/services/diff.js';
 import type { VersionChanges } from '@/ui/graph.js';
@@ -67,4 +71,19 @@ export async function versionChanges(versions: VersionEvent[], sources: ChangeSo
     }
   }
   return changes;
+}
+
+export function decryptedSources(projectId: string, privateKey: string): ChangeSources {
+  const keys = new Map<string, Promise<string>>();
+  const keyOf = (environment: string) => {
+    if (!keys.has(environment)) {
+      keys.set(environment, fetchEnvironmentKey(projectId, environment, privateKey).then((key) => key.projectKey));
+    }
+    return keys.get(environment)!;
+  };
+  return {
+    history: (environment) => fetchHistory(projectId, environment),
+    read: async (environment, snapshotId) =>
+      dotenv.parse(decryptSnapshot(await fetchVersion(snapshotId, 'memory'), await keyOf(environment), { projectId, environment })),
+  };
 }

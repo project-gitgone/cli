@@ -1,11 +1,7 @@
-import dotenv from 'dotenv';
 import { ENV_ARG, defineGitgoneCommand } from '@/cli/command.js';
 import { UsageError } from '@/cli/errors.js';
 import { linkedProject, unlockVault } from '@/commands/shared.js';
-import { decryptSnapshot } from '@/lib/crypto.js';
-import { fetchEnvironmentKey } from '@/services/keyring.js';
-import { fetchHistory, fetchVersion } from '@/services/snapshots.js';
-import { collectTimeline, versionChanges } from '@/services/timeline.js';
+import { collectTimeline, decryptedSources, versionChanges } from '@/services/timeline.js';
 import { renderGraph } from '@/ui/graph.js';
 import { info } from '@/ui/messages.js';
 import { writeLine } from '@/ui/output.js';
@@ -36,18 +32,7 @@ export const logCommand = defineGitgoneCommand({
 
     const privateKey = await unlockVault(ctx);
     const progress = spinner('Reading versions...');
-    const keys = new Map<string, Promise<string>>();
-    const keyOf = (environment: string) => {
-      if (!keys.has(environment)) {
-        keys.set(environment, fetchEnvironmentKey(projectId, environment, privateKey).then((key) => key.projectKey));
-      }
-      return keys.get(environment)!;
-    };
-    const changes = await versionChanges(versions, {
-      history: (environment) => fetchHistory(projectId, environment),
-      read: async (environment, snapshotId) =>
-        dotenv.parse(decryptSnapshot(await fetchVersion(snapshotId, 'memory'), await keyOf(environment), { projectId, environment })),
-    });
+    const changes = await versionChanges(versions, decryptedSources(projectId, privateKey));
     progress.stop();
 
     for (const line of renderGraph(timeline.environments, timeline.events, changes)) writeLine(line);

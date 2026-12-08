@@ -1,0 +1,44 @@
+name: GitGone secrets
+description: Load end-to-end encrypted secrets from GitGone into a job, masked in the logs.
+author: GitGone
+branding:
+  icon: lock
+  color: green
+inputs:
+  token:
+    description: CI token of the environment, created with "gitgone token create". Store it as a repository secret.
+    required: true
+  server:
+    description: URL of your GitGone server.
+    required: true
+  run:
+    description: Command to run with the secrets. Without it, the secrets are exported as masked variables for the next steps.
+    required: false
+    default: ''
+  version:
+    description: Version of the GitGone CLI.
+    required: false
+    default: latest
+runs:
+  using: composite
+  steps:
+    - name: Install the GitGone CLI
+      shell: bash
+      env:
+        GITGONE_VERSION: ${{ inputs.version }}
+      run: npm install --global --no-audit --no-fund "@project-gitgone/cli@${GITGONE_VERSION}"
+    - name: Export the secrets
+      if: inputs.run == ''
+      shell: bash
+      env:
+        GITGONE_TOKEN: ${{ inputs.token }}
+        GITGONE_SERVER_URL: ${{ inputs.server }}
+      run: gitgone export --format github
+    - name: Run with the secrets
+      if: inputs.run != ''
+      shell: bash
+      env:
+        GITGONE_TOKEN: ${{ inputs.token }}
+        GITGONE_SERVER_URL: ${{ inputs.server }}
+        GITGONE_RUN: ${{ inputs.run }}
+      run: gitgone run --mask -- "$GITGONE_RUN"
