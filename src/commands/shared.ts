@@ -63,3 +63,20 @@ export async function resolveEnvironment(
   const environments = await fetchEnvironments(projectId);
   return { name, isNew: !environments.some((environment) => environment.name === name) };
 }
+
+export async function confirmDeletion(ctx: CliContext, kind: string, name: string, confirm?: string) {
+  if (confirm !== undefined) {
+    if (confirm !== name) throw new UsageError(`"${confirm}" is not the name of the ${kind}: nothing was deleted.`);
+    return;
+  }
+  if (!ctx.interactive) throw new UsageError(`Deleting a ${kind} needs its name.`, `pass --confirm ${name}`);
+  const typed = await ask.text({
+    message: `Type "${name}" to delete it for good`,
+    validate: (value) => (value === name ? undefined : `Type exactly "${name}"`),
+  });
+  if (typed !== name) throw new UsageError('Deletion cancelled.');
+}
+
+export const CONFIRM_ARG = {
+  confirm: { type: 'string', description: 'Name to confirm the deletion without a prompt', valueHint: 'name' },
+} as const;

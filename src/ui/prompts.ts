@@ -1,5 +1,5 @@
 import type { MyTeam, Project, User } from '@/api/types.js';
-import { NEW_ENVIRONMENT_NAME, fetchEnvironments } from '@/services/environments.js';
+import { NEW_ENVIRONMENT_NAME, fetchEnvironments, isActive } from '@/services/environments.js';
 import { fetchRoles, type Role, type RoleScope } from '@/services/roles.js';
 import { ask } from '@/ui/ask.js';
 
@@ -68,7 +68,7 @@ export const pickRole = async (scope: RoleScope, message = 'Role') => select(mes
 const ENVIRONMENT_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
 export async function pickEnvironment(projectId: string): Promise<{ name: string; isNew: boolean } | undefined> {
-  const environments = await fetchEnvironments(projectId);
+  const environments = (await fetchEnvironments(projectId)).filter(isActive);
   const choice = await select('Environment', [
     ...environments.map((e) => ({ title: e.protected ? `${e.name} (protected)` : e.name, value: e.name })),
     { title: 'New environment…', value: NEW_ENVIRONMENT_NAME },

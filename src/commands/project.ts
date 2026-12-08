@@ -7,13 +7,23 @@ import { getConfig, getLocalConfig, setLocalConfig } from '@/lib/config.js';
 import { fetchEnvironments } from '@/services/environments.js';
 import { projectKeyring } from '@/services/keyring.js';
 import { fetchMe, isLoggedIn } from '@/services/session.js';
-import { createProject, fetchProject, fetchProjects, linkDirectory, updateProject } from '@/services/workspace.js';
+import {
+  archiveProject,
+  createProject,
+  deleteProject,
+  fetchProject,
+  fetchProjects,
+  linkDirectory,
+  updateProject,
+} from '@/services/workspace.js';
 import { ask } from '@/ui/ask.js';
 import { info, note, success, warn } from '@/ui/messages.js';
 import { pickEnvironment } from '@/ui/prompts.js';
 import { spinner } from '@/ui/spinner.js';
+import { writeLine } from '@/ui/output.js';
+import { table } from '@/ui/table.js';
 import { colors } from '@/ui/theme.js';
-import { linkedProject, unlockVault } from '@/commands/shared.js';
+import { CONFIRM_ARG, confirmDeletion, linkedProject, unlockVault } from '@/commands/shared.js';
 import type { CliContext } from '@/cli/context.js';
 
 const CREATE = '__create__';
@@ -172,7 +182,89 @@ const policy = defineGitgoneCommand({
   },
 });
 
+const PROJECT_ARG = { project: { type: 'positional', required: false, description: 'Project (id or name), the linked one by default' } } as const;
+
+async function targetProject(wanted?: string) {
+  const id = wanted ? undefined : linkedProject().projectId;
+  const project = (await fetchProjects({ archived: true })).find((candidate) =>
+    wanted ? candidate.id === wanted || candidate.name === wanted : candidate.id === id,
+  );
+  if (!project) throw new UsageError(wanted ? `Unknown project "${wanted}".` : 'The linked project no longer exists.', 'gitgone project list');
+  return project;
+}
+
+const list = defineGitgoneCommand({
+  meta: { name: 'list', description: 'List the projects you can see', examples: ['gitgone project list --archived'] },
+  args: { archived: { type: 'boolean', description: 'Include archived projects' } },
+  run: async ({ args }) => {
+    const projects = await fetchProjects({ archived: args.archived });
+    writeLine(
+      table(
+        projects.map((project) => ({
+          name: project.name,
+          team: project.team?.name ?? project.teamId,
+          ...(args.archived ? { status: project.archivedAt ? 'archived' : 'active' } : {}),
+        })),
+      ),
+    );
+    return projects.map((project) => ({ id: project.id, name: project.name, archived: !!project.archivedAt }));
+  },
+});
+
+const archive = defineGitgoneCommand({
+  meta: {
+    name: 'archive',
+    description: 'Archive a project: nobody can read or push its secrets until it is restored',
+    examples: ['gitgone project archive', 'gitgone project archive shop'],
+  },
+  args: PROJECT_ARG,
+  run: async ({ args }) => {
+    const project = await targetProject(args.project);
+    if (project.archivedAt) {
+      info(`${project.name} is already archived.`, `gitgone project unarchive ${project.name}`);
+      return { name: project.name, archived: true };
+    }
+    warn('Its secrets stay stored, but nobody can read or push them, and its CI tokens stop working.');
+    if (!(await ask.confirm({ message: `Archive ${project.name}?` }))) return { name: project.name, archived: false };
+    await archiveProject(project.id, true);
+    success(`${project.name} archived`, `gitgone project unarchive ${project.name}`);
+    return { name: project.name, archived: true };
+  },
+});
+
+const unarchive = defineGitgoneCommand({
+  meta: { name: 'unarchive', description: 'Restore an archived project', examples: ['gitgone project unarchive shop'] },
+  args: PROJECT_ARG,
+  run: async ({ args }) => {
+    const project = await targetProject(args.project);
+    if (project.archivedAt) await archiveProject(project.id, false);
+    success(`${project.name} restored`);
+    return { name: project.name, archived: false };
+  },
+});
+
+const remove = defineGitgoneCommand({
+  meta: {
+    name: 'delete',
+    description: 'Delete an archived project, its secrets, keys and tokens for good',
+    examples: ['gitgone project delete shop', 'gitgone project delete shop --confirm shop'],
+  },
+  args: { ...PROJECT_ARG, ...CONFIRM_ARG },
+  run: async ({ args, ctx }) => {
+    const project = await targetProject(args.project);
+    if (!project.archivedAt) {
+      throw new UsageError(`${project.name} must be archived before it is deleted.`, `gitgone project archive ${project.name}`);
+    }
+    warn('Every version of its secrets, its keys, tokens and roles are deleted. This cannot be undone.');
+    await confirmDeletion(ctx, 'project', project.name, args.confirm);
+    await deleteProject(project);
+    success(`${project.name} deleted`);
+    if (getLocalConfig()?.projectId === project.id) info('This folder was linked to it.', 'gitgone init');
+    return { name: project.name, deleted: true };
+  },
+});
+
 export const projectCommand = defineGitgoneCommand({
-  meta: { name: 'project', description: 'Show, create and secure projects', group: 'Project' },
-  subCommands: { info: info_, create, 'rotate-key': rotate, policy },
+  meta: { name: 'project', description: 'Show, create, secure and archive projects', group: 'Project' },
+  subCommands: { info: info_, list, create, 'rotate-key': rotate, policy, archive, unarchive, delete: remove },
 });

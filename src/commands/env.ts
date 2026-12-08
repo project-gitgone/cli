@@ -2,12 +2,20 @@ import { api } from '@/api/client.js';
 import { defineGitgoneCommand } from '@/cli/command.js';
 import { UsageError } from '@/cli/errors.js';
 import { rotateKey } from '@/flows/rotation.js';
-import { fetchEnvironments, findEnvironment, parseRetention, type Environment } from '@/services/environments.js';
+import {
+  archiveEnvironment,
+  deleteEnvironment,
+  fetchEnvironments,
+  findEnvironment,
+  parseRetention,
+  type Environment,
+} from '@/services/environments.js';
 import { environmentKeyring } from '@/services/keyring.js';
-import { success } from '@/ui/messages.js';
+import { ask } from '@/ui/ask.js';
+import { info, success, warn } from '@/ui/messages.js';
 import { writeLine } from '@/ui/output.js';
 import { table } from '@/ui/table.js';
-import { linkedProject, unlockVault } from '@/commands/shared.js';
+import { CONFIRM_ARG, confirmDeletion, linkedProject, unlockVault } from '@/commands/shared.js';
 
 const NAME = { name: { type: 'positional', required: true, description: 'Environment name' } } as const;
 
@@ -32,7 +40,7 @@ const list = defineGitgoneCommand({
     writeLine(
       table(
         environments.map((environment) => ({
-          name: environment.name,
+          name: environment.archivedAt ? `${environment.name} (archived)` : environment.name,
           protected: environment.protected ? 'yes' : 'no',
           retention: environment.retention ?? 'all',
           key: environment.keyVersion ? `own (v${environment.keyVersion})` : 'project',
@@ -93,7 +101,62 @@ const rotate = defineGitgoneCommand({
   },
 });
 
+const archive = defineGitgoneCommand({
+  meta: {
+    name: 'archive',
+    description: 'Archive an environment: nobody can read or push it until it is restored',
+    examples: ['gitgone env archive preview'],
+  },
+  args: NAME,
+  run: async ({ args }) => {
+    const { projectId } = linkedProject();
+    const environment = await findEnvironment(projectId, args.name);
+    if (environment.archivedAt) {
+      info(`${args.name} is already archived.`, `gitgone env unarchive ${args.name}`);
+      return { name: args.name, archived: true };
+    }
+    warn('Its history stays stored, but nobody can read or push it, and its CI tokens stop working.');
+    if (!(await ask.confirm({ message: `Archive ${args.name}?` }))) return { name: args.name, archived: false };
+    await archiveEnvironment(projectId, environment, true);
+    success(`${args.name} archived`, `gitgone env unarchive ${args.name}`);
+    return { name: args.name, archived: true };
+  },
+});
+
+const unarchive = defineGitgoneCommand({
+  meta: { name: 'unarchive', description: 'Restore an archived environment' },
+  args: NAME,
+  run: async ({ args }) => {
+    const { projectId } = linkedProject();
+    const environment = await findEnvironment(projectId, args.name);
+    if (environment.archivedAt) await archiveEnvironment(projectId, environment, false);
+    success(`${args.name} restored`);
+    return { name: args.name, archived: false };
+  },
+});
+
+const remove = defineGitgoneCommand({
+  meta: {
+    name: 'delete',
+    description: 'Delete an archived environment, its history and tokens for good',
+    examples: ['gitgone env delete preview', 'gitgone env delete preview --confirm preview'],
+  },
+  args: { ...NAME, ...CONFIRM_ARG },
+  run: async ({ args, ctx }) => {
+    const { projectId } = linkedProject();
+    const environment = await findEnvironment(projectId, args.name);
+    if (!environment.archivedAt) {
+      throw new UsageError(`${args.name} must be archived before it is deleted.`, `gitgone env archive ${args.name}`);
+    }
+    warn('Every version of its secrets and its tokens are deleted. This cannot be undone.');
+    await confirmDeletion(ctx, 'environment', args.name, args.confirm);
+    await deleteEnvironment(projectId, environment);
+    success(`${args.name} deleted`);
+    return { name: args.name, deleted: true };
+  },
+});
+
 export const envCommand = defineGitgoneCommand({
   meta: { name: 'env', description: 'Manage the environments of the linked project', group: 'Project' },
-  subCommands: { list, create, protect, unprotect, retention, rotate },
+  subCommands: { list, create, protect, unprotect, retention, rotate, archive, unarchive, delete: remove },
 });

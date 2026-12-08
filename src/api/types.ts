@@ -44,6 +44,7 @@ export type Project = {
   teamId: string;
   disallowPull: boolean;
   keyVersion: number;
+  archivedAt?: string | null;
   team?: Team;
 };
 

@@ -3,7 +3,14 @@ import type { Member, Paginated, Project, Team, User } from '@/api/types.js';
 import { getServerUrl, setLocalConfig } from '@/lib/config.js';
 import { setupProjectKey } from '@/services/keyring.js';
 
-export const fetchProjects = async () => (await api<Project[] | null>('/api/projects')) ?? [];
+export const fetchProjects = async (options: { archived?: boolean } = {}) =>
+  (await api<Project[] | null>(`/api/projects${options.archived ? '?archived=1' : ''}`)) ?? [];
+
+export const archiveProject = (projectId: string, archived: boolean) =>
+  api<Project>(`/api/projects/${projectId}/${archived ? 'archive' : 'unarchive'}`, { method: 'POST' });
+
+export const deleteProject = (project: Pick<Project, 'id' | 'name'>) =>
+  api(`/api/projects/${project.id}`, { method: 'DELETE', body: { name: project.name } });
 
 export const fetchProject = (projectId: string) => api<Project>(`/api/projects/${projectId}`);
 
