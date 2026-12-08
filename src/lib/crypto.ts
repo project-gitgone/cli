@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { ml_kem768_x25519 as xwing } from '@noble/post-quantum/hybrid.js';
 
 const VAULT_ALGO = 'aes-256-gcm';
 const SECRET_ALGO = 'aes-256-gcm';
@@ -11,20 +12,90 @@ export type KeyPair = {
   privateKey: string;
 };
 
-export const generateKeyPair = (): KeyPair => {
-  const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa', {
-    modulusLength: 4096,
-    publicKeyEncoding: {
-      type: 'spki',
-      format: 'pem',
-    },
-    privateKeyEncoding: {
-      type: 'pkcs8',
-      format: 'pem',
-    },
-  });
+const IDENTITY_PUBLIC_PREFIX = 'gg3:';
+const IDENTITY_SECRET_PREFIX = 'gg3sk:';
+const WRAP_PREFIX = 'v3';
+const WRAP_INFO = 'gitgone/v3/keyring';
+const CONTINUITY_INFO = 'gitgone/v3/continuity';
 
-  return { publicKey, privateKey };
+export const generateKeyPair = (): KeyPair => {
+  const { publicKey, secretKey } = xwing.keygen();
+  return {
+    publicKey: IDENTITY_PUBLIC_PREFIX + Buffer.from(publicKey).toString('base64url'),
+    privateKey: IDENTITY_SECRET_PREFIX + Buffer.from(secretKey).toString('base64url'),
+  };
+};
+
+export const isIdentityPublicKey = (key: string | null | undefined) => !!key?.startsWith(IDENTITY_PUBLIC_PREFIX);
+
+export const isIdentitySecret = (key: string) => key.startsWith(IDENTITY_SECRET_PREFIX);
+
+const identityBytes = (key: string, prefix: string) => {
+  if (!key.startsWith(prefix)) throw new Error('This key is not a post-quantum key. Update the GitGone CLI and log in again.');
+  return new Uint8Array(Buffer.from(key.slice(prefix.length), 'base64url'));
+};
+
+export type KeyContext = { projectId: string; environment?: string };
+
+const wrapAad = ({ projectId, environment = '' }: KeyContext) =>
+  Buffer.from(`${WRAP_INFO}\0${projectId}\0${environment}`);
+
+const wrapCipherKey = (sharedSecret: Uint8Array, kemCiphertext: Uint8Array) =>
+  Buffer.from(crypto.hkdfSync('sha256', sharedSecret, kemCiphertext, WRAP_INFO, 32));
+
+export const encryptProjectKeyForUser = (projectKey: string, recipientPublicKey: string, context: KeyContext) => {
+  const { cipherText, sharedSecret } = xwing.encapsulate(identityBytes(recipientPublicKey, IDENTITY_PUBLIC_PREFIX));
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv(SECRET_ALGO, wrapCipherKey(sharedSecret, cipherText), iv);
+  cipher.setAAD(wrapAad(context));
+  const sealed = Buffer.concat([cipher.update(projectKey, 'utf8'), cipher.final(), cipher.getAuthTag()]);
+  return [WRAP_PREFIX, Buffer.from(cipherText), iv, sealed].map((part) =>
+    typeof part === 'string' ? part : part.toString('base64url'),
+  ).join('.');
+};
+
+const decryptLegacyProjectKey = (encrypted: string, privateKeyPem: string) =>
+  crypto
+    .privateDecrypt(
+      { key: privateKeyPem, padding: crypto.constants.RSA_PKCS1_OAEP_PADDING, oaepHash: 'sha256' },
+      Buffer.from(encrypted, 'base64'),
+    )
+    .toString('utf8');
+
+export const decryptProjectKey = (encrypted: string, privateKey: string, context: KeyContext) => {
+  const parts = encrypted.split('.');
+  if (parts[0] !== WRAP_PREFIX) return decryptLegacyProjectKey(encrypted, privateKey);
+  if (parts.length !== 4) throw new Error('Invalid key format');
+  const [kemCiphertext, iv, sealed] = parts.slice(1).map((part) => Buffer.from(part, 'base64url'));
+  const sharedSecret = xwing.decapsulate(new Uint8Array(kemCiphertext), identityBytes(privateKey, IDENTITY_SECRET_PREFIX));
+  const decipher = crypto.createDecipheriv(SECRET_ALGO, wrapCipherKey(sharedSecret, kemCiphertext), iv);
+  decipher.setAAD(wrapAad(context));
+  decipher.setAuthTag(sealed.subarray(sealed.length - 16));
+  return Buffer.concat([decipher.update(sealed.subarray(0, sealed.length - 16)), decipher.final()]).toString('utf8');
+};
+
+const continuityMessage = (userId: string, publicKey: string) =>
+  Buffer.from(`${CONTINUITY_INFO}\0${userId}\0${publicKey}`);
+
+export const signContinuity = (legacyPrivateKeyPem: string, userId: string, publicKey: string) =>
+  crypto
+    .sign('sha256', continuityMessage(userId, publicKey), {
+      key: legacyPrivateKeyPem,
+      padding: crypto.constants.RSA_PKCS1_PSS_PADDING,
+    })
+    .toString('base64');
+
+export const verifyContinuity = (legacyPublicKeyPem: string, userId: string, publicKey: string, signature: string) => {
+  try {
+    return crypto.verify(
+      'sha256',
+      continuityMessage(userId, publicKey),
+      { key: legacyPublicKeyPem, padding: crypto.constants.RSA_PKCS1_PSS_PADDING },
+      Buffer.from(signature, 'base64'),
+    );
+  } catch {
+    return false;
+  }
 };
 
 const deriveKeyFromPassphrase = (passphrase: string, salt: string): Buffer => {
@@ -62,37 +133,13 @@ export const decryptVault = (encryptedBundle: string, passphrase: string, salt: 
   return decrypted;
 };
 
-export const encryptProjectKeyForUser = (projectKey: string, recipientPublicKeyPem: string) => {
-  const buffer = Buffer.from(projectKey, 'utf8');
-  const encrypted = crypto.publicEncrypt(
-    {
-      key: recipientPublicKeyPem,
-      padding: crypto.constants.RSA_PKCS1_OAEP_PADDING,
-      oaepHash: 'sha256',
-    },
-    buffer
-  );
-  return encrypted.toString('base64');
-};
-
-export const decryptProjectKey = (encryptedProjectKeyBase64: string, privateKeyPem: string) => {
-  const buffer = Buffer.from(encryptedProjectKeyBase64, 'base64');
-  const decrypted = crypto.privateDecrypt(
-    {
-      key: privateKeyPem,
-      padding: crypto.constants.RSA_PKCS1_OAEP_PADDING,
-      oaepHash: 'sha256',
-    },
-    buffer
-  );
-  return decrypted.toString('utf8');
-};
-
 export const generateProjectKey = () => crypto.randomBytes(32).toString('base64url');
 
-export const publicKeyFingerprint = (publicKeyPem: string) => {
-  const der = crypto.createPublicKey(publicKeyPem).export({ type: 'spki', format: 'der' });
-  const hex = crypto.createHash('sha256').update(der).digest('hex').toUpperCase();
+export const publicKeyFingerprint = (publicKey: string) => {
+  const bytes = isIdentityPublicKey(publicKey)
+    ? identityBytes(publicKey, IDENTITY_PUBLIC_PREFIX)
+    : crypto.createPublicKey(publicKey).export({ type: 'spki', format: 'der' });
+  const hex = crypto.createHash('sha256').update(bytes).digest('hex').toUpperCase();
   return hex.match(/.{4}/g)!.join(' ');
 };
 
@@ -294,3 +341,53 @@ export const decryptSnapshot = (
 
   return decrypted;
 };
+
+export const generateDeviceAuthKey = () =>
+  crypto.generateKeyPairSync('ed25519', {
+    publicKeyEncoding: { type: 'spki', format: 'pem' },
+    privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+  });
+
+export const signDeviceLogin = (authPrivateKey: string, deviceId: string, nonce: string) =>
+  crypto.sign(null, Buffer.from(`gitgone/v3/login\0${deviceId}\0${nonce}`), authPrivateKey).toString('base64');
+
+const identityContext = (userId: string): KeyContext => ({ projectId: `identity:${userId}` });
+
+export const wrapIdentity = (identitySecret: string, devicePublicKey: string, userId: string) =>
+  encryptProjectKeyForUser(identitySecret, devicePublicKey, identityContext(userId));
+
+export const unwrapIdentity = (wrapped: string, deviceSecret: string, userId: string) =>
+  decryptProjectKey(wrapped, deviceSecret, identityContext(userId));
+
+export const pairingSafetyCode = (code: string, authPublicKey: string, kemPublicKey: string) =>
+  crypto
+    .createHash('sha256')
+    .update(`gitgone/v3/pairing\0${code.toUpperCase().replace(/[^A-Z0-9]/g, '')}\0${authPublicKey}\0${kemPublicKey}`)
+    .digest('hex')
+    .slice(0, 16)
+    .toUpperCase()
+    .match(/.{4}/g)!
+    .join(' ');
+
+const SHARE_AAD = Buffer.from('gitgone/share/v1');
+
+export const encryptShare = (text: string) => {
+  const key = crypto.randomBytes(32);
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv(SECRET_ALGO, key, iv);
+  cipher.setAAD(SHARE_AAD);
+  const sealed = Buffer.concat([cipher.update(text, 'utf8'), cipher.final(), cipher.getAuthTag()]);
+  return { payload: `v1.${iv.toString('base64url')}.${sealed.toString('base64url')}`, key: key.toString('base64url') };
+};
+
+export const decryptShare = (payload: string, key: string) => {
+  const [version, iv, sealed] = payload.split('.');
+  if (version !== 'v1' || !iv || !sealed) throw new Error('Invalid shared secret format');
+  const bytes = Buffer.from(sealed, 'base64url');
+  const decipher = crypto.createDecipheriv(SECRET_ALGO, Buffer.from(key, 'base64url'), Buffer.from(iv, 'base64url'));
+  decipher.setAAD(SHARE_AAD);
+  decipher.setAuthTag(bytes.subarray(bytes.length - 16));
+  return Buffer.concat([decipher.update(bytes.subarray(0, bytes.length - 16)), decipher.final()]).toString('utf8');
+};
+
+export const generateSecretValue = () => crypto.randomBytes(32).toString('base64url');

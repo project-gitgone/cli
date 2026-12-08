@@ -31,6 +31,7 @@ export type ConfigSchema = {
   stashes?: StashEntry[];
   keychain?: boolean;
   knownKeys?: Record<string, { email: string; fingerprint: string }>;
+  device?: { id: string; userId: string };
 };
 
 const config = new Conf<ConfigSchema>({

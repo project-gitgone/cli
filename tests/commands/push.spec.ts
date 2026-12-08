@@ -4,7 +4,7 @@ import fs from 'fs'
 import crypto from 'node:crypto'
 import { pushCommand } from '@/commands/secrets.js'
 import { setConfig, setLocalConfig } from '@/lib/config.js'
-import { decryptSnapshot, encryptVault, encryptProjectKeyForUser } from '@/lib/crypto.js'
+import { decryptSnapshot, encryptVault, encryptProjectKeyForUser, generateKeyPair } from '@/lib/crypto.js'
 
 test.group('Push Command', (group) => {
   group.each.setup(() => {
@@ -17,11 +17,7 @@ test.group('Push Command', (group) => {
     setLocalConfig({ projectId, serverUrl: 'http://test' })
     fs.writeFileSync('.env', 'DB_URL=postgres://localhost:5432/db')
 
-    const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa', {
-      modulusLength: 2048,
-      publicKeyEncoding: { type: 'spki', format: 'pem' },
-      privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
-    });
+    const { publicKey, privateKey } = generateKeyPair();
 
     const vaultPassword = 'secure_password';
     const vault = encryptVault(privateKey, vaultPassword);
@@ -31,7 +27,7 @@ test.group('Push Command', (group) => {
     setConfig('keyEncryptionAlgo', vault.algo);
 
     const projectKey = crypto.randomBytes(32).toString('hex');
-    const encryptedProjectKey = encryptProjectKeyForUser(projectKey, publicKey);
+    const encryptedProjectKey = encryptProjectKeyForUser(projectKey, publicKey, { projectId });
 
     let pushedData: any = null;
     const restoreFetch = mockFetch(async (url, init: any) => {

@@ -46,6 +46,7 @@
   "dependencies": {
     "@clack/prompts": "1.8.1",
     "@napi-rs/keyring": "2.1.0",
+    "@noble/post-quantum": "0.7.1",
     "citty": "0.2.2",
     "conf": "^12.0.0",
     "cross-spawn": "^7.0.3",

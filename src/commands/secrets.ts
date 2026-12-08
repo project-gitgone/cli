@@ -314,7 +314,19 @@ async function memberSecrets(ctx: CliContext, wanted: string | undefined) {
   return serverSecrets(ctx, projectId, (await resolveEnvironment(ctx, projectId, wanted)).name);
 }
 
-const EXPORT_FORMATS = ['github', 'dotenv'] as const;
+const EXPORT_FORMATS = ['github', 'dotenv', 'shell', 'json'] as const;
+
+const shellQuote = (value: string) => `'${value.replace(/'/g, "'\\''")}'`;
+
+const exportLines = (format: string, content: string, variables: Record<string, string>) => {
+  if (format === 'json') return `${JSON.stringify(variables)}\n`;
+  if (format === 'shell') {
+    return Object.entries(variables)
+      .map(([name, value]) => `export ${name}=${shellQuote(value)}\n`)
+      .join('');
+  }
+  return content.endsWith('\n') ? content : `${content}\n`;
+};
 
 function exportToGithub(variables: Record<string, string>) {
   const file = process.env.GITHUB_ENV;
@@ -332,17 +344,23 @@ function exportToGithub(variables: Record<string, string>) {
 export const exportCommand = defineGitgoneCommand({
   meta: {
     name: 'export',
-    description: 'Write the secrets for a CI job: masked GitHub Actions variables, or a dotenv stream',
+    description: 'Write the secrets for a CI job or a tool: masked GitHub Actions variables, dotenv, shell or JSON',
     group: 'Secrets',
-    examples: ['GITGONE_TOKEN=v2.… gitgone export --format github', 'docker run --env-file <(gitgone export --format dotenv) app'],
+    examples: [
+      'GITGONE_TOKEN=v2.… gitgone export --format github',
+      'docker run --env-file <(gitgone export --format dotenv) app',
+      'eval "$(gitgone export --format shell)"',
+    ],
   },
   args: {
     ...ENV_ARG,
-    format: { type: 'string', description: 'github (default in GitHub Actions) or dotenv', valueHint: 'format' },
+    format: { type: 'string', description: 'github (default in GitHub Actions), dotenv, shell or json', valueHint: 'format' },
   },
   run: async ({ args, ctx }) => {
     const format = args.format ?? (process.env.GITHUB_ACTIONS === 'true' ? 'github' : 'dotenv');
-    if (!(EXPORT_FORMATS as readonly string[]).includes(format)) throw new UsageError(`Unknown format "${format}".`, 'use github or dotenv');
+    if (!(EXPORT_FORMATS as readonly string[]).includes(format)) {
+      throw new UsageError(`Unknown format "${format}".`, `use ${EXPORT_FORMATS.join(', ')}`);
+    }
     const token = tokenFromEnv();
     const { environment, version, content } = token ? await readTokenEnvironment(token, args.env) : await readAsMember(ctx, args.env);
     if (content === null) throw new UsageError(`"${environment}" has no secrets yet.`);
@@ -351,7 +369,7 @@ export const exportCommand = defineGitgoneCommand({
       exportToGithub(variables);
       success(`${Object.keys(variables).length} secrets of "${environment}" v${version} exported, masked in the logs`);
     } else if (!ctx.json) {
-      process.stdout.write(content.endsWith('\n') ? content : `${content}\n`);
+      process.stdout.write(exportLines(format, content, variables));
     }
     return { environment, version, names: Object.keys(variables), format };
   },

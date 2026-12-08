@@ -1,3 +1,4 @@
+import { generateKeyPair } from '@/lib/crypto.js'
 import { test } from '@japa/runner'
 import crypto from 'node:crypto'
 import { initCommand } from '@/commands/project.js'
@@ -19,11 +20,7 @@ test.group('Init Command', (group) => {
   })
 
   test('creates a project when there is none, then picks a new environment', async ({ assert }) => {
-    const { publicKey } = crypto.generateKeyPairSync('rsa', {
-      modulusLength: 2048,
-      publicKeyEncoding: { type: 'spki', format: 'pem' },
-      privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
-    })
+    const { publicKey } = generateKeyPair()
     setConfig('publicKey', publicKey)
     let created: any = null
     const restore = mockFetch(async (url, init: any) => {

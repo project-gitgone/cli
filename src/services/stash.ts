@@ -28,7 +28,7 @@ export function saveStash(projectId: string, environment: string, baseVersion: n
     environment,
     baseVersion,
     createdAt: new Date().toISOString(),
-    encryptedKey: encryptProjectKeyForUser(key, publicKey),
+    encryptedKey: encryptProjectKeyForUser(key, publicKey, scope({ projectId, environment })),
     data: { ciphertext: encrypted.ciphertext, iv: encrypted.iv, tag: encrypted.authTag, version: 0, cryptoVersion: 2 },
   };
   setConfig('stashes', [...(getConfig().stashes ?? []), entry]);
@@ -36,10 +36,16 @@ export function saveStash(projectId: string, environment: string, baseVersion: n
 }
 
 export const openStash = (entry: StashEntry, privateKey: string) =>
-  decryptSnapshot(entry.data, decryptProjectKey(entry.encryptedKey, privateKey), scope(entry));
+  decryptSnapshot(entry.data, decryptProjectKey(entry.encryptedKey, privateKey, scope(entry)), scope(entry));
 
 export const dropStash = (id: string) =>
   setConfig(
     'stashes',
     (getConfig().stashes ?? []).filter((entry) => entry.id !== id),
   );
+
+export const rewrapStashes = (privateKey: string, publicKey: string) =>
+  (getConfig().stashes ?? []).map((entry) => ({
+    ...entry,
+    encryptedKey: encryptProjectKeyForUser(decryptProjectKey(entry.encryptedKey, privateKey, scope(entry)), publicKey, scope(entry)),
+  }));

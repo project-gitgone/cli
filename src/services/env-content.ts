@@ -1,3 +1,4 @@
+import dotenv from 'dotenv';
 export type EnvIssue = { line: number; message: string };
 
 const NAME = /^[\w.-]+$/;
@@ -228,4 +229,49 @@ export async function mergeEnv(
 
   const content = merged.length ? `${merged.join('\n')}\n` : '';
   return { content, conflicts };
+}
+
+const SAFE_VALUE = /^[\w@%+=:,./-]*$/;
+
+export const formatValue = (value: string) => {
+  if (SAFE_VALUE.test(value)) return value;
+  const candidates = [`'${value}'`, `"${value.replace(/\n/g, '\\n')}"`, `\`${value}\``];
+  const found = candidates.find(
+    (candidate) =>
+      validateEnv(`VALUE=${candidate}`).length === 0 && dotenv.parse(`VALUE=${candidate}`).VALUE === value,
+  );
+  if (found === undefined) throw new Error('This value cannot be written to a .env file: it mixes every kind of quote.');
+  return found;
+};
+
+function variableSpan(lines: string[], name: string) {
+  for (let index = 0; index < lines.length; index++) {
+    if (variableName(lines[index]) !== name) continue;
+    const value = lines[index].match(ASSIGNMENT)![2].trimStart();
+    const quote = value[0];
+    if (!QUOTES.has(quote)) return { start: index, end: index };
+    let text = value;
+    let last = index;
+    while (closingQuote(text, quote, 1) === -1 && last + 1 < lines.length) {
+      last++;
+      text += `\n${lines[last]}`;
+    }
+    return { start: index, end: last };
+  }
+  return null;
+}
+
+export function setVariables(content: string, values: Record<string, string>) {
+  const lines = splitLines(content);
+  for (const [name, value] of Object.entries(values)) {
+    const span = variableSpan(lines, name);
+    const line = `${name}=${formatValue(value)}`;
+    if (span) lines.splice(span.start, span.end - span.start + 1, line);
+    else {
+      let at = lines.length;
+      while (at > 0 && !lines[at - 1].trim()) at--;
+      lines.splice(at, 0, line);
+    }
+  }
+  return lines.join('\n');
 }

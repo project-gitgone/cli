@@ -64,7 +64,7 @@ test.group('Cloud login', (group) => {
     assert.equal(config.cryptoVersion, 2)
     assert.deepEqual(config.kdfParams, uploaded.kdf)
     assert.equal(config.publicKey, uploaded.publicKey)
-    assert.match(unlockPrivateKey(PHRASE), /BEGIN PRIVATE KEY/)
+    assert.match(unlockPrivateKey(PHRASE), /^gg3sk:/)
   })
 
   test('a denied login saves no session', async ({ assert }) => {

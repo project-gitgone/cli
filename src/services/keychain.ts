@@ -61,3 +61,39 @@ export async function forgetVaultKey() {
     return;
   }
 }
+
+const deviceAccount = () => {
+  const account = accountName();
+  return account ? `${account}#device` : null;
+};
+
+export async function recallDeviceSecrets(): Promise<string | null> {
+  const account = deviceAccount();
+  if (!account || !keychainEnabled()) return null;
+  try {
+    return (await store.get(account)) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export async function rememberDeviceSecrets(value: string): Promise<boolean> {
+  const account = deviceAccount();
+  if (!account || !keychainEnabled()) return false;
+  try {
+    await store.set(account, value);
+    return (await store.get(account)) === value;
+  } catch {
+    return false;
+  }
+}
+
+export async function forgetDeviceSecrets() {
+  const account = deviceAccount();
+  if (!account) return;
+  try {
+    await store.delete(account);
+  } catch {
+    return;
+  }
+}

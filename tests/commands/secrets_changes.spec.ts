@@ -3,7 +3,7 @@ import crypto from 'node:crypto'
 import fs from 'fs'
 import { pullCommand, pushCommand } from '@/commands/secrets.js'
 import { setConfig, setLocalConfig } from '@/lib/config.js'
-import { encryptProjectKeyForUser, encryptSnapshot, encryptVault } from '@/lib/crypto.js'
+import { encryptProjectKeyForUser, encryptSnapshot, encryptVault, generateKeyPair } from '@/lib/crypto.js'
 import { resetOutput, setOutput } from '@/ui/output.js'
 import { answers, invoke, mockFetch, setupEnvironment } from '@tests/helpers.js'
 
@@ -13,11 +13,7 @@ const projectId = 'proj_changes'
 const json = (status: number, body: unknown) => ({ ok: status >= 200 && status < 300, status, json: async () => body })
 
 function serverWith(content: string) {
-  const keys = crypto.generateKeyPairSync('rsa', {
-    modulusLength: 2048,
-    publicKeyEncoding: { type: 'spki', format: 'pem' },
-    privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
-  })
+  const keys = generateKeyPair()
   const vault = encryptVault(keys.privateKey, PASSWORD)
   setConfig('encryptedPrivateKey', vault.encryptedPrivateKey)
   setConfig('keySalt', vault.salt)
@@ -30,7 +26,7 @@ function serverWith(content: string) {
     if (url.endsWith(`/api/projects/${projectId}/environments`))
       return json(200, [{ id: 'env_1', name: 'production', protected: true }])
     if (url.endsWith(`/api/projects/${projectId}/environments/production/key`))
-      return json(200, { encryptedKey: encryptProjectKeyForUser(projectKey, keys.publicKey) })
+      return json(200, { encryptedKey: encryptProjectKeyForUser(projectKey, keys.publicKey, { projectId }) })
     if (url.includes('/api/secrets/latest')) return json(200, { ...encrypted, tag: encrypted.authTag, version: 4, cryptoVersion: 2 })
     if (url.includes('/api/secrets/history')) return json(200, [{ id: 'snap_4', version: 4 }])
     if (url.endsWith('/api/secrets') && init?.method === 'POST') {

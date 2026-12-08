@@ -3,7 +3,7 @@ import { setupEnvironment, mockFetch, answers, invoke } from '@tests/helpers.js'
 import crypto from 'node:crypto'
 import { keyCommand } from '@/commands/key.js'
 import { getConfig, setConfig, setLocalConfig } from '@/lib/config.js'
-import { encryptVault, encryptProjectKeyForUser, decryptProjectKey, publicKeyFingerprint } from '@/lib/crypto.js'
+import { encryptVault, encryptProjectKeyForUser, decryptProjectKey, publicKeyFingerprint, generateKeyPair } from '@/lib/crypto.js'
 
 test.group('Keys Command', (group) => {
   group.each.setup(() => {
@@ -15,11 +15,7 @@ test.group('Keys Command', (group) => {
     const projectId = 'proj_keys_1'
     setLocalConfig({ projectId, serverUrl: 'http://test' })
 
-    const myKeys = crypto.generateKeyPairSync('rsa', {
-      modulusLength: 2048,
-      publicKeyEncoding: { type: 'spki', format: 'pem' },
-      privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
-    });
+    const myKeys = generateKeyPair();
     const vaultPassword = 'secure_password';
     const vault = encryptVault(myKeys.privateKey, vaultPassword);
     
@@ -28,13 +24,9 @@ test.group('Keys Command', (group) => {
     setConfig('keyEncryptionAlgo', vault.algo);
 
     const rawProjectKey = crypto.randomBytes(32).toString('hex');
-    const encryptedProjectKey = encryptProjectKeyForUser(rawProjectKey, myKeys.publicKey);
+    const encryptedProjectKey = encryptProjectKeyForUser(rawProjectKey, myKeys.publicKey, { projectId });
 
-    const pendingUserKeys = crypto.generateKeyPairSync('rsa', {
-      modulusLength: 2048,
-      publicKeyEncoding: { type: 'spki', format: 'pem' },
-      privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
-    });
+    const pendingUserKeys = generateKeyPair();
 
     let sharedPayload: any = null;
     const restoreFetch = mockFetch(async (url, init: any) => {
@@ -72,7 +64,7 @@ test.group('Keys Command', (group) => {
     assert.isNotNull(sharedPayload)
     assert.equal(sharedPayload.targetUserId, 'user_pending_1')
     
-    const decryptedSharedKey = decryptProjectKey(sharedPayload.encryptedKey, pendingUserKeys.privateKey);
+    const decryptedSharedKey = decryptProjectKey(sharedPayload.encryptedKey, pendingUserKeys.privateKey, { projectId });
     assert.equal(decryptedSharedKey, rawProjectKey, 'Shared key should match original project key');
     assert.equal(
       getConfig().knownKeys?.user_pending_1?.fingerprint,

@@ -5,7 +5,7 @@ import path from 'path'
 import crypto from 'node:crypto'
 import { runCommand } from '@/commands/secrets.js'
 import { setConfig, setLocalConfig } from '@/lib/config.js'
-import { encryptVault, encryptProjectKeyForUser, encryptSecret } from '@/lib/crypto.js'
+import { encryptVault, encryptProjectKeyForUser, encryptSecret, generateKeyPair } from '@/lib/crypto.js'
 
 test.group('Run Command', (group) => {
   group.each.setup(() => {
@@ -19,11 +19,7 @@ test.group('Run Command', (group) => {
     const envPath = path.resolve(process.cwd(), '.env')
     if (fs.existsSync(envPath)) fs.unlinkSync(envPath)
 
-    const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa', {
-      modulusLength: 2048,
-      publicKeyEncoding: { type: 'spki', format: 'pem' },
-      privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
-    });
+    const { publicKey, privateKey } = generateKeyPair();
     const vaultPassword = 'secure_password';
     const vault = encryptVault(privateKey, vaultPassword);
     
@@ -32,7 +28,7 @@ test.group('Run Command', (group) => {
     setConfig('keyEncryptionAlgo', vault.algo);
 
     const projectKey = crypto.randomBytes(32).toString('hex');
-    const encryptedProjectKey = encryptProjectKeyForUser(projectKey, publicKey);
+    const encryptedProjectKey = encryptProjectKeyForUser(projectKey, publicKey, { projectId });
     
     const secretContent = 'INJECTED_VAR=secret_value';
     const encryptedSecret = encryptSecret(secretContent, projectKey);

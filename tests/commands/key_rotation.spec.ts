@@ -15,6 +15,7 @@ import {
   encryptSnapshot,
   encryptVault,
   publicKeyFingerprint,
+  generateKeyPair,
 } from '@/lib/crypto.js'
 
 const PASSWORD = 'secure_password'
@@ -26,11 +27,7 @@ const json = (status: number, body: unknown) => ({
 })
 
 const generateKeys = () =>
-  crypto.generateKeyPairSync('rsa', {
-    modulusLength: 2048,
-    publicKeyEncoding: { type: 'spki', format: 'pem' },
-    privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
-  })
+  generateKeyPair()
 
 const loginAs = (email: string, keys: { publicKey: string; privateKey: string }) => {
   const vault = encryptVault(keys.privateKey, PASSWORD)
@@ -98,7 +95,7 @@ test.group('Anti-rollback', (group) => {
 
     const restoreFetch = mockFetch(async (url) => {
       if (url.endsWith(`/api/projects/${projectId}/environments/production/key`)) {
-        return json(200, { encryptedKey: encryptProjectKeyForUser(projectKey, keys.publicKey) })
+        return json(200, { encryptedKey: encryptProjectKeyForUser(projectKey, keys.publicKey, { projectId }) })
       }
       if (url.includes('/api/secrets/latest')) {
         return json(200, { ...encrypted, tag: encrypted.authTag, version: 3, cryptoVersion: 2 })
@@ -125,7 +122,7 @@ test.group('Anti-rollback', (group) => {
 
     const restoreFetch = mockFetch(async (url) => {
       if (url.endsWith(`/api/projects/${projectId}/environments/staging/key`)) {
-        return json(200, { encryptedKey: encryptProjectKeyForUser('k', keys.publicKey) })
+        return json(200, { encryptedKey: encryptProjectKeyForUser('k', keys.publicKey, { projectId }) })
       }
       return json(404, { message: 'No secrets found for this environment' })
     })
@@ -167,7 +164,7 @@ test.group('Key pinning', (group) => {
         ])
       }
       if (url.endsWith(`/api/keys/${projectId}`)) {
-        return json(200, { encryptedKey: encryptProjectKeyForUser('k', keys.publicKey), keyVersion: 1 })
+        return json(200, { encryptedKey: encryptProjectKeyForUser('k', keys.publicKey, { projectId }), keyVersion: 1 })
       }
       if (url.endsWith('/share') && init?.method === 'POST') {
         shareCalled = true
@@ -216,7 +213,7 @@ test.group('Project key rotation', (group) => {
     const restoreFetch = mockFetch(async (url, init: any) => {
       if (url.endsWith(`/api/keys/${projectId}`)) {
         return json(200, {
-          encryptedKey: encryptProjectKeyForUser(oldKey, ownerKeys.publicKey),
+          encryptedKey: encryptProjectKeyForUser(oldKey, ownerKeys.publicKey, { projectId }),
           keyVersion: 4,
         })
       }
@@ -254,8 +251,8 @@ test.group('Project key rotation', (group) => {
     assert.equal(rotateBody.expectedKeyVersion, 4)
 
     const keysByUser = Object.fromEntries(rotateBody.keys.map((k: any) => [k.userId, k.encryptedKey]))
-    const newKey = decryptProjectKey(keysByUser.user_owner, ownerKeys.privateKey)
-    assert.equal(decryptProjectKey(keysByUser.user_member, memberKeys.privateKey), newKey)
+    const newKey = decryptProjectKey(keysByUser.user_owner, ownerKeys.privateKey, { projectId })
+    assert.equal(decryptProjectKey(keysByUser.user_member, memberKeys.privateKey, { projectId }), newKey)
     assert.notEqual(newKey, oldKey)
     assert.lengthOf(Buffer.from(newKey, 'base64url'), 32)
 

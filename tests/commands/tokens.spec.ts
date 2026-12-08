@@ -7,6 +7,7 @@ import {
   deriveTokenKeys,
   encryptVault,
   encryptProjectKeyForUser,
+  generateKeyPair,
 } from '@/lib/crypto.js'
 
 const VECTOR = {
@@ -41,11 +42,7 @@ test.group('Tokens Command', (group) => {
     const projectId = 'proj_test_123'
     setLocalConfig({ projectId, serverUrl: 'http://test' })
 
-    const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa', {
-      modulusLength: 2048,
-      publicKeyEncoding: { type: 'spki', format: 'pem' },
-      privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
-    })
+    const { publicKey, privateKey } = generateKeyPair()
 
     const vaultPassword = 'secure_password'
     const vault = encryptVault(privateKey, vaultPassword)
@@ -61,7 +58,7 @@ test.group('Tokens Command', (group) => {
         return {
           ok: true,
           status: 200,
-          json: async () => ({ encryptedKey: encryptProjectKeyForUser(projectKey, publicKey) }),
+          json: async () => ({ encryptedKey: encryptProjectKeyForUser(projectKey, publicKey, { projectId }) }),
         }
       }
       if (url.endsWith(`/api/projects/${projectId}/tokens`) && init?.method === 'POST') {

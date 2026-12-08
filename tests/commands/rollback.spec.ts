@@ -5,7 +5,7 @@ import path from 'path'
 import crypto from 'node:crypto'
 import { rollbackCommand } from '@/commands/secrets.js'
 import { setConfig, setLocalConfig } from '@/lib/config.js'
-import { decryptSnapshot, encryptVault, encryptProjectKeyForUser, encryptSecret } from '@/lib/crypto.js'
+import { decryptSnapshot, encryptVault, encryptProjectKeyForUser, encryptSecret, generateKeyPair } from '@/lib/crypto.js'
 
 test.group('Rollback Command', (group) => {
   group.each.setup(() => {
@@ -17,11 +17,7 @@ test.group('Rollback Command', (group) => {
     const projectId = 'proj_rollback_1'
     setLocalConfig({ projectId, serverUrl: 'http://test' })
 
-    const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa', {
-      modulusLength: 2048,
-      publicKeyEncoding: { type: 'spki', format: 'pem' },
-      privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
-    });
+    const { publicKey, privateKey } = generateKeyPair();
     const vaultPassword = 'secure_password';
     const vault = encryptVault(privateKey, vaultPassword);
     
@@ -30,7 +26,7 @@ test.group('Rollback Command', (group) => {
     setConfig('keyEncryptionAlgo', vault.algo);
 
     const projectKey = crypto.randomBytes(32).toString('hex');
-    const encryptedProjectKey = encryptProjectKeyForUser(projectKey, publicKey);
+    const encryptedProjectKey = encryptProjectKeyForUser(projectKey, publicKey, { projectId });
     
     const oldSecretContent = 'API_KEY=old_value';
     const encryptedOldSecret = encryptSecret(oldSecretContent, projectKey);

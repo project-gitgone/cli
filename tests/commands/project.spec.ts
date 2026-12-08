@@ -1,3 +1,4 @@
+import { generateKeyPair } from '@/lib/crypto.js'
 import crypto from 'node:crypto'
 import { test } from '@japa/runner'
 import { setupEnvironment, mockFetch, answers, invoke } from '@tests/helpers.js'
@@ -36,7 +37,7 @@ test.group('Project Command', (group) => {
       return { ok: false, status: 404, statusText: 'Not Found' }
     })
 
-    setConfig('publicKey', crypto.generateKeyPairSync('rsa', { modulusLength: 2048, publicKeyEncoding: { type: 'spki', format: 'pem' }, privateKeyEncoding: { type: 'pkcs8', format: 'pem' } }).publicKey)
+    setConfig('publicKey', generateKeyPair().publicKey)
 
     await invoke(projectCommand.subCommands!.create, ['MyProject'])
 

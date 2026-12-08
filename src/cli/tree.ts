@@ -2,6 +2,7 @@ import { accessCommand } from '@/commands/access.js';
 import { accountCommand } from '@/commands/account.js';
 import { auditCommand } from '@/commands/audit.js';
 import { configCommand } from '@/commands/config.js';
+import { deviceCommand } from '@/commands/device.js';
 import { envCommand } from '@/commands/env.js';
 import { keyCommand } from '@/commands/key.js';
 import { logCommand } from '@/commands/log.js';
@@ -9,6 +10,8 @@ import { initCommand, projectCommand } from '@/commands/project.js';
 import { roleCommand } from '@/commands/role.js';
 import { exportCommand, historyCommand, pullCommand, pushCommand, rollbackCommand, runCommand } from '@/commands/secrets.js';
 import { stashCommand } from '@/commands/stash.js';
+import { shareCommand } from '@/commands/share.js';
+import { rotateCommand } from '@/commands/rotate.js';
 import { switchCommand } from '@/commands/switch.js';
 import { loginCommand, logoutCommand, statusCommand, whoamiCommand } from '@/commands/session.js';
 import { teamCommand } from '@/commands/team.js';
@@ -34,6 +37,8 @@ export const tree = defineGitgoneCommand({
     history: historyCommand,
     log: logCommand,
     rollback: rollbackCommand,
+    rotate: rotateCommand,
+    share: shareCommand,
     project: projectCommand,
     env: envCommand,
     key: keyCommand,
@@ -44,6 +49,7 @@ export const tree = defineGitgoneCommand({
     audit: auditCommand,
     user: userCommand,
     account: accountCommand,
+    device: deviceCommand,
     config: configCommand,
     update: updateCommand,
   },

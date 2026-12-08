@@ -88,3 +88,9 @@ export async function inMemoryIfRequired<T>(read: (mode?: 'memory') => Promise<T
     return { value: await read('memory'), memoryOnly: true };
   }
 }
+
+export async function readLatest(projectId: string, environment: string, key: Pick<Key, 'projectKey'>) {
+  const snapshot = await fetchLatest(projectId, environment, 'memory');
+  if (!snapshot) return null;
+  return { version: snapshot.version, content: decryptLatest(snapshot, key.projectKey, projectId, environment) };
+}

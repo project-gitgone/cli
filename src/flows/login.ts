@@ -4,6 +4,7 @@ import { decryptVault, deriveAccountKeys, generateKeyPair } from '@/lib/crypto.j
 import { buildAccountCredentials } from '@/services/account.js';
 import { browserLogin, openBrowser, type BrowserOpener } from '@/services/cloud-login.js';
 import { checkServer } from '@/services/server.js';
+import { claimPairing, completePairing, loginWithDevice } from '@/services/devices.js';
 import { saveSession, saveUser } from '@/services/session.js';
 import { errorMessage, info, task } from '@/ui/feedback.js';
 import { error as printError, success, warn } from '@/ui/messages.js';
@@ -101,7 +102,27 @@ async function createFirstAdmin() {
   });
 }
 
-export async function loginAction(options: { password?: boolean } = {}) {
+async function pairAction(code: string) {
+  let claim: Awaited<ReturnType<typeof claimPairing>>;
+  try {
+    claim = await claimPairing(code);
+  } catch (error) {
+    printError(`Pairing failed: ${errorMessage(error)}`);
+    return;
+  }
+  writeLine(`Check that the other machine shows this code, then confirm there:\n\n  ${claim.safetyCode}\n`);
+  await task('Waiting for the other machine...', 'Pairing failed', async (spinner) => {
+    const result = await completePairing(claim);
+    spinner.succeed(`This machine is paired. Logged in as ${result.user.full_name}`);
+  });
+}
+
+export async function loginAction(options: { password?: boolean; pair?: string } = {}) {
+  if (options.pair) return pairAction(options.pair);
+  if (!options.password) {
+    const viaDevice = await loginWithDevice();
+    if (viaDevice) return success(`Logged in as ${viaDevice.user.full_name} with this machine's key`);
+  }
   if (!options.password && (await serverUsesCloudLogin())) return cloudLoginAction();
   if (!(await serverIsInitialized())) return createFirstAdmin();
 

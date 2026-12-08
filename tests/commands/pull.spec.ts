@@ -5,7 +5,7 @@ import path from 'path'
 import crypto from 'node:crypto'
 import { pullCommand } from '@/commands/secrets.js'
 import { setConfig, setLocalConfig } from '@/lib/config.js'
-import { encryptVault, encryptProjectKeyForUser, encryptSecret } from '@/lib/crypto.js'
+import { encryptVault, encryptProjectKeyForUser, encryptSecret, generateKeyPair } from '@/lib/crypto.js'
 
 test.group('Pull Command', (group) => {
   group.each.setup(() => {
@@ -17,11 +17,7 @@ test.group('Pull Command', (group) => {
     const projectId = 'proj_pull_1'
     setLocalConfig({ projectId, serverUrl: 'http://test' })
 
-    const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa', {
-      modulusLength: 2048,
-      publicKeyEncoding: { type: 'spki', format: 'pem' },
-      privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
-    });
+    const { publicKey, privateKey } = generateKeyPair();
     const vaultPassword = 'secure_password';
     const vault = encryptVault(privateKey, vaultPassword);
     
@@ -30,7 +26,7 @@ test.group('Pull Command', (group) => {
     setConfig('keyEncryptionAlgo', vault.algo);
 
     const projectKey = crypto.randomBytes(32).toString('hex');
-    const encryptedProjectKey = encryptProjectKeyForUser(projectKey, publicKey);
+    const encryptedProjectKey = encryptProjectKeyForUser(projectKey, publicKey, { projectId });
     
     const secretContent = 'API_KEY=12345\nDEBUG=true';
     const encryptedSecret = encryptSecret(secretContent, projectKey);

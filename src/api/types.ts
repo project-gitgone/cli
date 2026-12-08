@@ -62,7 +62,14 @@ export type KeysToRotate = {
   environmentsToRotate?: { projectId: string; projectName: string; environment: string }[];
 };
 
-export type Recipient = { id: string; email: string; fullName?: string; publicKey: string };
+export type Recipient = {
+  id: string;
+  email: string;
+  fullName?: string;
+  publicKey: string;
+  legacyPublicKey?: string | null;
+  keyContinuity?: string | null;
+};
 
 export type HistoryEntry = {
   id: string;

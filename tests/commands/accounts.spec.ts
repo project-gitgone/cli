@@ -11,6 +11,8 @@ import {
   encryptVault,
   encryptVaultV2,
   type KdfParams,
+  decryptProjectKey,
+  encryptProjectKeyForUser,
 } from '@/lib/crypto.js'
 
 const VECTOR = {
@@ -231,10 +233,9 @@ test.group('Activate', (group) => {
     assert.equal(activateBody.authKey, authKey)
 
     const privateKey = decryptVaultV2(activateBody.encryptedPrivateKey, vaultKey)
-    const derivedPublicKey = crypto
-      .createPublicKey(privateKey)
-      .export({ type: 'spki', format: 'pem' })
-    assert.equal(derivedPublicKey, activateBody.publicKey)
+    const context = { projectId: 'prj_check' }
+    const wrapped = encryptProjectKeyForUser('probe', activateBody.publicKey, context)
+    assert.equal(decryptProjectKey(wrapped, privateKey, context), 'probe')
     assert.equal(getConfig().authToken, 'oat_1')
   })
 })

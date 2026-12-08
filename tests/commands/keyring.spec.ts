@@ -71,7 +71,7 @@ test.group('Environment keyring', (group) => {
         return { ok: true, status: 200, json: async () => [{ id: 'usr_me', email: 'me@example.com', fullName: 'Me', publicKey }] }
       }
       if (url.endsWith(`${base}/production/key`)) {
-        return { ok: true, status: 200, json: async () => ({ scope: 'environment', encryptedKey: encryptProjectKeyForUser(projectKey, publicKey), keyVersion: 2 }) }
+        return { ok: true, status: 200, json: async () => ({ scope: 'environment', encryptedKey: encryptProjectKeyForUser(projectKey, publicKey, { projectId: 'prj_1', environment: 'production' }), keyVersion: 2 }) }
       }
       if (init?.method === 'POST') {
         sharedUrl = url
@@ -91,7 +91,7 @@ test.group('Environment keyring', (group) => {
     let rotated: any = null
     const restore = mockFetch(async (url, init: any) => {
       if (url.endsWith(`${base}/production/key`)) {
-        return { ok: true, status: 200, json: async () => ({ scope: 'environment', encryptedKey: encryptProjectKeyForUser(projectKey, publicKey), keyVersion: 2 }) }
+        return { ok: true, status: 200, json: async () => ({ scope: 'environment', encryptedKey: encryptProjectKeyForUser(projectKey, publicKey, { projectId: 'prj_1', environment: 'production' }), keyVersion: 2 }) }
       }
       if (url.endsWith(`${base}/production/key/snapshots`)) return { ok: true, status: 200, json: async () => ({ keyVersion: 2, snapshots: [] }) }
       if (url.endsWith(`${base}/production/key/recipients`)) {

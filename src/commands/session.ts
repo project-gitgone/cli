@@ -4,6 +4,7 @@ import { loginAction } from '@/flows/login.js';
 import { getConfig, getLocalConfig, getServerUrl, setConfig } from '@/lib/config.js';
 import { checkServer } from '@/services/server.js';
 import { forgetVaultKey, recallVaultKey } from '@/services/keychain.js';
+import { forgetDevice } from '@/services/devices.js';
 import { clearSession, fetchMe, isLoggedIn } from '@/services/session.js';
 import { info, note, success } from '@/ui/messages.js';
 import { colors } from '@/ui/theme.js';
@@ -13,12 +14,20 @@ export const loginCommand = defineGitgoneCommand({
     name: 'login',
     description: 'Sign in, or create the first administrator of a new server',
     group: 'Getting started',
-    examples: ['gitgone login', 'gitgone login --server https://gitgone.example.com', 'gitgone login --password'],
+    examples: [
+      'gitgone login',
+      'gitgone login --server https://gitgone.example.com',
+      'gitgone login --password',
+      'gitgone login --pair K7Q2-M9XD',
+    ],
   },
-  args: { password: { type: 'boolean', description: 'Use an instance password instead of GitGone Cloud' } },
+  args: {
+    password: { type: 'boolean', description: "Use a password instead of this machine's key or GitGone Cloud" },
+    pair: { type: 'string', description: 'Add this machine with a code from "gitgone device pair"', valueHint: 'code' },
+  },
   run: async ({ args }) => {
     if (args.server) setConfig('serverUrl', args.server);
-    await loginAction({ password: args.password });
+    await loginAction({ password: args.password, pair: args.pair });
     if (!isLoggedIn()) return undefined;
     return { email: getConfig().userEmail ?? null, server: getServerUrl() };
   },
@@ -28,6 +37,7 @@ export const logoutCommand = defineGitgoneCommand({
   meta: { name: 'logout', description: 'Forget the session and keys stored on this machine', group: 'Getting started' },
   run: async () => {
     const wasLoggedIn = isLoggedIn();
+    await forgetDevice({ revoke: wasLoggedIn });
     await forgetVaultKey();
     clearSession();
     if (wasLoggedIn) success('Logged out from this machine');

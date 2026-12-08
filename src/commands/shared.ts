@@ -1,8 +1,11 @@
 import type { CliContext } from '@/cli/context.js';
 import { UsageError } from '@/cli/errors.js';
-import { getLocalConfig } from '@/lib/config.js';
+import { getConfig, getLocalConfig } from '@/lib/config.js';
+import { isIdentitySecret } from '@/lib/crypto.js';
+import { migrateIdentity } from '@/services/identity.js';
 import { fetchEnvironments } from '@/services/environments.js';
-import { forgetVaultKey, recallVaultKey, rememberVaultKey } from '@/services/keychain.js';
+import { forgetVaultKey, keychainEnabled, recallVaultKey, rememberVaultKey } from '@/services/keychain.js';
+import { registerDevice, unlockWithDevice } from '@/services/devices.js';
 import { unlockPrivateKey, unlockWithVaultKey, vaultKeyFromPassword } from '@/services/session.js';
 import { ask } from '@/ui/ask.js';
 import { info } from '@/ui/messages.js';
@@ -28,20 +31,42 @@ export async function rememberVault(password: string) {
   }
 }
 
+async function withDevice(privateKey: string) {
+  if (getConfig().device || !keychainEnabled()) return privateKey;
+  try {
+    if (await registerDevice(privateKey)) info('This machine can now log in without a password.', 'gitgone device list');
+  } catch {
+    return privateKey;
+  }
+  return privateKey;
+}
+
+async function upToDate(privateKey: string, vaultKey: Buffer | null) {
+  if (isIdentitySecret(privateKey)) return withDevice(privateKey);
+  if (!vaultKey) throw new UsageError('Your account must be upgraded before using post-quantum keys.', 'gitgone login');
+  const migrated = await migrateIdentity(privateKey, vaultKey);
+  info('Your keys now use post-quantum encryption.');
+  return withDevice(migrated);
+}
+
 export async function unlockVault(ctx: CliContext): Promise<string> {
   const remembered = await recallVaultKey();
   if (remembered) {
+    let privateKey: string | undefined;
     try {
-      return unlockWithVaultKey(remembered);
+      privateKey = unlockWithVaultKey(remembered);
     } catch {
       await forgetVaultKey();
     }
+    if (privateKey) return upToDate(privateKey, remembered);
   }
+  const fromDevice = await unlockWithDevice();
+  if (fromDevice) return fromDevice;
   const fromEnv = process.env.GITGONE_PASSWORD;
   const password = fromEnv ?? (await askVaultPassword(ctx));
   const privateKey = unlockPrivateKey(password);
   if (!fromEnv) await rememberVault(password);
-  return privateKey;
+  return upToDate(privateKey, vaultKeyFromPassword(password));
 }
 
 export const DEFAULT_ENVIRONMENT = 'development';
