@@ -1,5 +1,11 @@
 # @project-gitgone/cli
 
+## 26.13.1
+
+### Patch Changes
+
+- [`f6ba033`](https://github.com/project-gitgone/cli/commit/f6ba03322325da54163ce24125a5cd885a1c6167) Thanks [@Asuniia](https://github.com/Asuniia)! - `gitgone` alone now opens a full-screen interactive app: the state of the folder, what needs your attention, and every action of the CLI as lists, buttons and a `/` search, each with its equivalent command. Questions open as windows inside the app. Every command, `--json` and CI behaviour is unchanged; terminals smaller than 80x24 keep the short menu. Node.js 22 or newer is now required.
+
 ## 26.13.0
 
 ### Minor Changes
