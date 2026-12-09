@@ -58,6 +58,9 @@ export async function runAssistant(root: GitgoneCommand<any>, environment: RunEn
     if (!getLocalConfig()?.projectId) return;
   }
 
+  const { openApp } = await import('@/app/start.js');
+  if ((await openApp(root)) === 'closed') return;
+
   const local = getLocalConfig();
   const choice = await ask.select<Choice>({
     message: `${local?.projectName ?? 'This project'}${local?.environment ? ` · ${local.environment}` : ''}: what do you want to do?`,

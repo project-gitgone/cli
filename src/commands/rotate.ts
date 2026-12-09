@@ -12,10 +12,10 @@ import { envFileExists } from '@/ui/env-file.js';
 import { colors } from '@/ui/theme.js';
 import { linkedProject, resolveEnvironment, unlockVault } from '@/commands/shared.js';
 
-type Exposure = { id: number; user: string; version: number; since: string };
+export type Exposure = { id: number; user: string; version: number; since: string };
 type Choice = 'generate' | 'enter' | 'skip';
 
-const exposuresPath = (projectId: string, environment: string) =>
+export const exposuresPath = (projectId: string, environment: string) =>
   `/api/projects/${projectId}/environments/${encodeURIComponent(environment)}/exposures`;
 
 async function exposedVariables(

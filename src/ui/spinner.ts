@@ -13,6 +13,14 @@ export type Spinner = {
 
 let forcePlain = false;
 
+export type SpinnerFactory = (label: string) => Spinner;
+
+let factory: SpinnerFactory | null = null;
+
+export const setSpinnerFactory = (next: SpinnerFactory | null) => {
+  factory = next;
+};
+
 export const setPlainSpinner = (plain: boolean) => {
   forcePlain = plain;
 };
@@ -42,6 +50,7 @@ const plainSpinner = (initial: string): Spinner => {
 };
 
 export function spinner(label: string): Spinner {
+  if (factory) return factory(label);
   if (forcePlain || !process.stdout.isTTY) return plainSpinner(label);
   const clackSpinner = clack.spinner();
   clackSpinner.start(label);

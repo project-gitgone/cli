@@ -11,10 +11,12 @@ import { table } from '@/ui/table.js';
 import { colors } from '@/ui/theme.js';
 import { linkedProject, resolveEnvironment, unlockVault } from '@/commands/shared.js';
 
+export const fetchTokens = (projectId: string) => api<ProjectToken[]>(`/api/projects/${projectId}/tokens`);
+
 const list = defineGitgoneCommand({
   meta: { name: 'list', description: 'List the tokens of the linked project' },
   run: async () => {
-    const tokens = await api<ProjectToken[]>(`/api/projects/${linkedProject().projectId}/tokens`);
+    const tokens = await fetchTokens(linkedProject().projectId);
     writeLine(
       table(
         tokens.map((token) => ({

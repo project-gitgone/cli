@@ -11,7 +11,7 @@ import { colors } from '@/ui/theme.js';
 import { chooseRole, EMAIL } from '@/commands/pickers.js';
 import { linkedProject, unlockVault } from '@/commands/shared.js';
 
-const membersOf = (projectId: string) => api<Member[]>(`/api/projects/${projectId}/members`);
+export const membersOf = (projectId: string) => api<Member[]>(`/api/projects/${projectId}/members`);
 
 const list = defineGitgoneCommand({
   meta: { name: 'list', description: 'List who has access to the linked project, and through which role' },

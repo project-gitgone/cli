@@ -1,7 +1,7 @@
 import * as clack from '@clack/prompts';
 
-type Validate = (value: string) => string | undefined;
-type Option<T> = { label: string; value: T; hint?: string };
+export type Validate = (value: string) => string | undefined;
+export type Option<T> = { label: string; value: T; hint?: string };
 
 export interface Asker {
   text(options: { message: string; initial?: string; placeholder?: string; validate?: Validate }): Promise<string>;

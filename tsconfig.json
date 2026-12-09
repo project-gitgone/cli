@@ -8,6 +8,7 @@
     "skipLibCheck": true,
     "forceConsistentCasingInFileNames": true,
     "outDir": "./dist",
+    "jsx": "react-jsx",
     "paths": {
       "@/*": ["./src/*"],
       "@tests/*": ["./tests/*"]
