@@ -35,6 +35,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: getplumber/plumber@6194d20b44fde47bde7ba058156c5964b3a33459 # v0.7.22
+      - uses: getplumber/plumber@09facb2dc36d715eaa31dc0a4a97008cde99cf5e # v0.7.39
         with:
           score-push: ${{ github.event_name == 'push' }}
